@@ -13,11 +13,11 @@ if defined PYEXE goto :have_python
 where py >nul 2>&1
 if errorlevel 1 goto :no_python
 echo [INFO] Using Windows launcher: py -3
-py -3 -m pytest -q
+py -3 -m pytest -q %*
 exit /b %ERRORLEVEL%
 
 :have_python
-"%PYEXE%" -m pytest -q
+"%PYEXE%" -m pytest -q %*
 exit /b %ERRORLEVEL%
 
 :no_python
