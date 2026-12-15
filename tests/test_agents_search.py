@@ -87,3 +87,25 @@ def test_create_search_agents_via_registry():
     obs = core.reset(1)
     assert isinstance(la.act(obs), Action)
     assert isinstance(ex.act(obs), Action)
+
+
+def test_lookahead_exposes_spatial_cost_and_crash_fallback_value():
+    cfg = GameConfig(observation_k=2)
+    track = pad_rows([row("train", "train", "train"), empty_row()])
+    core = make_core_with_track(track, config=cfg)
+    agent = LookaheadAgent(cfg)
+    action = agent.act(core.observe())
+    assert isinstance(action, Action)
+    assert agent.last_value == cfg.crash_penalty
+    assert agent.max_frontier_size >= 1
+    assert agent.last_visited_size >= 1
+
+
+def test_lookahead_stops_early_on_first_optimal_goal():
+    cfg = GameConfig(observation_k=6)
+    core = make_core_with_track(
+        pad_rows([empty_row() for _ in range(8)]), config=cfg
+    )
+    agent = LookaheadAgent(cfg)
+    agent.act(core.observe())
+    assert agent.nodes_expanded <= 200

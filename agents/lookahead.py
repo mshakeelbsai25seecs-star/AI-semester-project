@@ -38,16 +38,22 @@ class LookaheadAgent:
     def __init__(self, config: Optional[GameConfig] = None) -> None:
         self.config = config or GameConfig()
         self.nodes_expanded: int = 0
+        self.max_frontier_size: int = 0
+        self.last_visited_size: int = 0
         self.last_plan: List[Action] = []
         self.last_value: float = 0.0
 
     def reset(self) -> None:
         self.nodes_expanded = 0
+        self.max_frontier_size = 0
+        self.last_visited_size = 0
         self.last_plan = []
         self.last_value = 0.0
 
     def act(self, observation: Observation) -> Action:
         self.nodes_expanded = 0
+        self.max_frontier_size = 0
+        self.last_visited_size = 0
         self.last_plan = []
         self.last_value = 0.0
         if observation.terminal or not observation.rows:
@@ -68,6 +74,7 @@ class LookaheadAgent:
         start_h = self._heuristic(root, horizon)
         heap: List[Tuple[float, float, int, Tuple[Action, ...], GameCore]] = []
         heapq.heappush(heap, (-(start_g + start_h), -start_g, counter, tuple(), root))
+        self.max_frontier_size = 1
         counter += 1
 
         best_safe: Optional[Tuple[float, Tuple[Action, ...]]] = None
@@ -77,7 +84,6 @@ class LookaheadAgent:
         while heap:
             neg_f, neg_g, _, path, core = heapq.heappop(heap)
             g = -neg_g
-            self.nodes_expanded += 1
 
             key = _SearchKey(
                 lane=core.state.lane,
@@ -90,17 +96,17 @@ class LookaheadAgent:
             if prev is not None and prev >= g:
                 continue
             visited[key] = g
+            self.nodes_expanded += 1
 
-            if best_any is None or g > best_any[0]:
+            if path and (best_any is None or g > best_any[0]):
                 best_any = (g, path)
 
             if core.state.terminal:
                 continue
 
             if core.state.distance >= horizon:
-                if best_safe is None or g > best_safe[0]:
-                    best_safe = (g, path)
-                continue
+                best_safe = (g, path)
+                break
 
             for action in Action:
                 twin = core.clone()
@@ -117,11 +123,14 @@ class LookaheadAgent:
                     heap,
                     (-(new_g + h), -new_g, counter, path + (action,), twin),
                 )
+            if len(heap) > self.max_frontier_size:
+                self.max_frontier_size = len(heap)
 
             # Soft cap to keep UI responsive on large K.
             if self.nodes_expanded > 50_000:
                 break
 
+        self.last_visited_size = len(visited)
         chosen = best_safe if best_safe is not None else best_any
         if not chosen or not chosen[1]:
             return Action.STAY, [], chosen[0] if chosen else 0.0
@@ -140,7 +149,6 @@ class LookaheadAgent:
         start = core.state.distance
         for offset in range(remaining):
             row = core.generator.get_row(start + offset)
-            for cell in row:
-                if cell.type is CellType.COIN or cell.has_coin:
-                    coin_part += cfg.coin_reward
+            if any(cell.type is CellType.COIN or cell.has_coin for cell in row):
+                coin_part += cfg.coin_reward
         return step_part + coin_part
