@@ -36,3 +36,17 @@ def test_validate_rejects_bad_values():
         assert False, "expected ValueError"
     except ValueError:
         pass
+
+
+def test_validate_rejects_invalid_speed_and_negative_probs():
+    import pytest
+
+    for kwargs in (
+        {"initial_speed": 0.0},
+        {"initial_speed": -1.0},
+        {"speed_increment": -0.1},
+        {"p_coin": -0.05},
+        {"p_train_has_ramp": 1.5},
+    ):
+        with pytest.raises(ValueError):
+            GameConfig(**kwargs).validate()

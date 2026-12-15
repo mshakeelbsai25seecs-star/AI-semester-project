@@ -86,6 +86,7 @@ class TrackGenerator:
 
             if cfg.avoid_triple_hard_block and hard_count >= n and n >= 2:
                 cells[lane] = self._safe_fill()
+                self._train_remaining[lane] = 0
                 hard_count = sum(1 for c in cells if c is not None and _is_hard(c))
 
         return tuple(cells)  # type: ignore[return-value]

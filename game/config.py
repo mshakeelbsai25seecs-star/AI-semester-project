@@ -49,6 +49,23 @@ class GameConfig:
             raise ValueError("invalid train length range")
         if self.speed_interval_rows < 1:
             raise ValueError("speed_interval_rows must be >= 1")
+        if self.initial_speed <= 0:
+            raise ValueError("initial_speed must be > 0")
+        if self.speed_increment < 0:
+            raise ValueError("speed_increment must be >= 0")
+        for attr in (
+            "p_empty_bias",
+            "p_coin",
+            "p_low_barrier",
+            "p_high_barrier",
+            "p_train_start",
+            "p_train_has_ramp",
+            "p_coin_on_train",
+        ):
+            if getattr(self, attr) < 0:
+                raise ValueError(f"{attr} must be >= 0")
+        if self.p_train_has_ramp > 1.0 or self.p_coin_on_train > 1.0:
+            raise ValueError("p_train_has_ramp and p_coin_on_train must be <= 1.0")
 
 
 DEFAULT_CONFIG = GameConfig()

@@ -56,3 +56,50 @@ def test_scripted_rows_override_prefix():
     gen.load_scripted_rows(scripted, seed=99)
     assert gen.get_row(0)[1].type is CellType.COIN
     assert gen.get_row(1)[0].type is CellType.LOW_BARRIER
+
+
+def test_avoid_triple_hard_block_resets_train_remaining():
+    cfg = GameConfig(
+        p_empty_bias=0.0,
+        p_coin=0.0,
+        p_low_barrier=0.0,
+        p_high_barrier=0.0,
+        p_train_start=1.0,
+        train_min_length=5,
+        train_max_length=5,
+        avoid_triple_hard_block=True,
+    )
+    gen = TrackGenerator(cfg)
+    gen.reset(123)
+    rows = gen.get_rows(0, 30)
+    for idx, r in enumerate(rows):
+        hard = sum(
+            1
+            for c in r
+            if c.is_train or c.type in (CellType.LOW_BARRIER, CellType.HIGH_BARRIER)
+        )
+        assert hard < cfg.num_lanes, f"Row {idx} created an unavoidable 3-lane block: {r}"
+    assert any(c.type in (CellType.EMPTY, CellType.COIN) for c in rows[1])
+
+
+def test_no_headless_trains_after_triple_block_override():
+    cfg = GameConfig(
+        p_empty_bias=0.0,
+        p_coin=0.0,
+        p_low_barrier=0.0,
+        p_high_barrier=0.0,
+        p_train_start=1.0,
+        p_train_has_ramp=1.0,
+        train_min_length=4,
+        train_max_length=4,
+        avoid_triple_hard_block=True,
+    )
+    gen = TrackGenerator(cfg)
+    gen.reset(7)
+    rows = gen.get_rows(0, 25)
+    for idx in range(1, len(rows)):
+        for lane, cell in enumerate(rows[idx]):
+            if cell.type is CellType.TRAIN:
+                assert rows[idx - 1][lane].is_train, (
+                    f"Headless train at row {idx}, lane {lane} after {rows[idx - 1][lane]}"
+                )
