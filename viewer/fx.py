@@ -41,3 +41,8 @@ def hop_height(progress: float, peak: float = 1.35) -> float:
     if t <= 0.0 or t >= 1.0:
         return 0.0
     return float(peak) * math.sin(math.pi * t)
+
+
+def should_trigger_hop(info: dict) -> bool:
+    """Trigger jump hop only when a jump started without an immediate crash."""
+    return info.get("started") == "jump" and not info.get("crash_reason")

@@ -31,3 +31,11 @@ def test_hop_height_peaks_midway():
     assert abs(mid - 1.35) < 1e-9
     assert hop_height(0.25) > 0.5
     assert hop_height(0.75) > 0.5
+
+
+def test_should_trigger_hop_skips_crashed_jumps():
+    from viewer.fx import should_trigger_hop
+
+    assert should_trigger_hop({"started": "jump"}) is True
+    assert should_trigger_hop({"started": "jump", "crash_reason": "jumped_into_train"}) is False
+    assert should_trigger_hop({}) is False

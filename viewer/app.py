@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import Optional
+from dataclasses import replace
+from typing import Any, Dict, Optional, Tuple
 
 from direct.gui.DirectGui import (
     DirectButton,
@@ -34,6 +35,7 @@ from agents.registry import (
 from game.actions import Action
 from game.config import GameConfig
 from game.core import GameCore
+from viewer.fx import should_trigger_hop
 from viewer.hud import HUD
 from viewer.scene import GameScene
 
@@ -89,6 +91,8 @@ class ViewerApp(ShowBase):
                 pass
 
         base_cfg = config or GameConfig()
+        self._base_config = base_cfg
+        self._mdp_cache: Dict[Tuple[Any, ...], Any] = {}
         self.ui_seed = int(seed if seed is not None else base_cfg.default_seed)
         self.ui_k = base_cfg.observation_k
         self.ui_climb = base_cfg.train_climbing_enabled
@@ -109,9 +113,7 @@ class ViewerApp(ShowBase):
 
         self.core = GameCore(self._make_config())
         self.core.reset(seed=self.ui_seed)
-        self._agent = create_agent(
-            self.agent_name, config=self.core.config, seed=int(self.ui_seed)
-        )
+        self._agent = self._build_agent()
 
         self.scene = GameScene(self.render, self.render, self.loader)
         self.hud = HUD()
@@ -125,12 +127,39 @@ class ViewerApp(ShowBase):
     # ---------------------------------------------------------------- config
 
     def _make_config(self) -> GameConfig:
-        return GameConfig(
+        return replace(
+            self._base_config,
             observation_k=max(1, int(self.ui_k)),
             default_seed=int(self.ui_seed),
             train_climbing_enabled=bool(self.ui_climb),
             initial_speed=float(self.ui_initial_speed),
             speed_increment=float(self.ui_speed_increment),
+        )
+
+    def _build_agent(self) -> Any:
+        cfg = self.core.config
+        if self.agent_name == "mdp":
+            key = (
+                cfg.num_lanes,
+                cfg.train_climbing_enabled,
+                cfg.coin_reward,
+                cfg.step_reward,
+                cfg.crash_penalty,
+                cfg.p_empty_bias,
+                cfg.p_coin,
+                cfg.p_low_barrier,
+                cfg.p_high_barrier,
+                cfg.p_train_start,
+                cfg.p_train_has_ramp,
+            )
+            cached = self._mdp_cache.get(key)
+            if cached is not None:
+                return cached
+            agent = create_agent("mdp", config=cfg, seed=int(self.ui_seed))
+            self._mdp_cache[key] = agent
+            return agent
+        return create_agent(
+            self.agent_name, config=cfg, seed=int(self.ui_seed)
         )
 
     def _apply_config_and_restart(self) -> None:
@@ -141,9 +170,7 @@ class ViewerApp(ShowBase):
         self._step_timer = 0.0
         self._step_alpha = 1.0
         self.paused = False
-        self._agent = create_agent(
-            self.agent_name, config=self.core.config, seed=int(self.ui_seed)
-        )
+        self._agent = self._build_agent()
         if hasattr(self._agent, "reset"):
             try:
                 self._agent.reset(seed=int(self.ui_seed))
@@ -427,14 +454,20 @@ class ViewerApp(ShowBase):
         self._apply_config_and_restart()
 
     def _on_k_slider(self) -> None:
+        if not hasattr(self, "_k_slider") or not hasattr(self, "_k_label"):
+            return
         self.ui_k = int(round(self._k_slider["value"]))
         self._k_label.setText(str(self.ui_k))
 
     def _on_rate_slider(self) -> None:
+        if not hasattr(self, "_rate_slider") or not hasattr(self, "_rate_label"):
+            return
         self.playback_rate = float(self._rate_slider["value"])
         self._rate_label.setText(f"{self.playback_rate:.2f}x")
 
     def _on_spd_slider(self) -> None:
+        if not hasattr(self, "_spd_slider") or not hasattr(self, "_spd_label"):
+            return
         self.ui_initial_speed = float(self._spd_slider["value"])
         self._spd_label.setText(f"{self.ui_initial_speed:.2f}")
 
@@ -521,7 +554,7 @@ class ViewerApp(ShowBase):
             row = info.get("row")
             if row is not None:
                 self.scene.mark_coin_collected(int(row), int(self.core.state.lane))
-        if info.get("started") == "jump":
+        if should_trigger_hop(info):
             # Duration-1 jumps finish inside step(); keep a short visible hop.
             self.scene.trigger_hop()
 

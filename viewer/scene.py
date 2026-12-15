@@ -234,6 +234,7 @@ class GameScene:
             scale_z = 0.45
             pitch = 70.0
             base_z = -0.15
+            self._hop_duration = 0.0
 
         # Timed hop overlay — jump_duration defaults to 1, so core is already
         # back on GROUND by the next frame; keep a short visible arc anyway.
@@ -281,7 +282,7 @@ class GameScene:
             y = row_i * C.ROW_LENGTH + C.ROW_LENGTH * 0.5
             self._draw_lane_segment(row_i, y, core.config.num_lanes)
             for lane, cell in enumerate(row):
-                self._spawn_cell(row_i, lane, cell, y)
+                self._spawn_cell(row_i, lane, cell, y, num_lanes=core.config.num_lanes)
 
     def _draw_lane_segment(self, row_i: int, y: float, num_lanes: int) -> None:
         # Rails + sleeper for this row
@@ -319,8 +320,10 @@ class GameScene:
             )
         self._cell_nodes[key] = seg
 
-    def _spawn_cell(self, row_i: int, lane: int, cell: Cell, y: float) -> None:
-        x = lane_x(lane)
+    def _spawn_cell(
+        self, row_i: int, lane: int, cell: Cell, y: float, *, num_lanes: int = 3
+    ) -> None:
+        x = lane_x(lane, num_lanes)
         key = (row_i, lane)
         holder = self.track_root.attachNewNode(f"cell_{row_i}_{lane}")
         self._cell_nodes[key] = holder
