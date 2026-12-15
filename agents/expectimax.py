@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
-from game.actions import Action
+from game.actions import Action, BodyStatus
 from game.agent import Observation
 from game.cells import Cell, CellType
 from game.config import GameConfig
@@ -12,16 +12,23 @@ from game.core import GameCore
 
 from agents.generator_model import iter_row_distribution
 
+Row = Tuple[Cell, ...]
+_StepKey = Tuple[int, str, int, int, Row, Action]
+_StepVal = Tuple[float, bool, int, BodyStatus, int, int]
+_MemoKey = Tuple[int, str, int, int, int]
+
 
 class ExpectimaxAgent:
     """Expectimax over visible rows, then chance nodes for unseen rows.
 
     - Max nodes: pick the action with the best expected value.
     - Chance nodes: average over approximate generator row outcomes.
-    - At the depth limit, use a static evaluation of the remaining visible
-      coins / posture.
+    - At the depth limit, use a static evaluation of continuation coin
+      expectation, remaining visible coins, and posture.
 
-    Uses ``GameCore`` clones for every deterministic transition.
+    Uses ``GameCore`` for every deterministic transition (cached by single-step
+    state + row + action) and memoizes the search DAG over ``(lane, body,
+    timers, distance, sampled_suffix)``.
     """
 
     name = "expectimax"
@@ -39,105 +46,213 @@ class ExpectimaxAgent:
         self.chance_outcomes = max(1, chance_outcomes)
         self.eval_coin_weight = eval_coin_weight
         self.nodes_expanded: int = 0
+        self.max_frontier_size: int = 0
         self.last_value: float = 0.0
-        self._chance_rows: List[Tuple[float, Tuple[Cell, ...]]] = []
+        self._chance_rows: List[Tuple[float, Row]] = iter_row_distribution(
+            self.config, max_outcomes=self.chance_outcomes
+        )
+        self._expected_row_coin_value: float = (
+            sum(
+                prob
+                * sum(1.0 for c in row if c.type is CellType.COIN or c.has_coin)
+                for prob, row in self._chance_rows
+            )
+            * self.config.coin_reward
+        )
+        self._step_cache: Dict[_StepKey, _StepVal] = {}
 
     def reset(self) -> None:
         self.nodes_expanded = 0
+        self.max_frontier_size = 0
         self.last_value = 0.0
-        self._chance_rows = []
+
+    def _step_transition(
+        self,
+        lane: int,
+        body: BodyStatus,
+        jump_timer: int,
+        roll_timer: int,
+        row: Row,
+        action: Action,
+    ) -> _StepVal:
+        key: _StepKey = (lane, body.value, jump_timer, roll_timer, row, action)
+        cached = self._step_cache.get(key)
+        if cached is not None:
+            return cached
+        obs = Observation(
+            lane=lane,
+            body_status=body,
+            jump_timer=jump_timer,
+            roll_timer=roll_timer,
+            speed=self.config.initial_speed,
+            distance=0,
+            coins=0,
+            score=0.0,
+            steps=0,
+            rows=(row,),
+            train_climbing_enabled=self.config.train_climbing_enabled,
+            num_lanes=self.config.num_lanes,
+        )
+        core = GameCore.from_observation(obs, self.config)
+        _, reward, done, _ = core.step(action)
+        val: _StepVal = (
+            reward,
+            done,
+            core.state.lane,
+            core.state.body_status,
+            core.state.jump_timer,
+            core.state.roll_timer,
+        )
+        self._step_cache[key] = val
+        return val
 
     def act(self, observation: Observation) -> Action:
         self.nodes_expanded = 0
+        self.max_frontier_size = 0
         self.last_value = 0.0
         if observation.terminal or not observation.rows:
             return Action.STAY
 
-        self._chance_rows = iter_row_distribution(
-            self.config, max_outcomes=self.chance_outcomes
-        )
+        known_rows: Tuple[Row, ...] = tuple(observation.rows)
+        known_len = len(known_rows)
         depth_limit = observation.k + self.extra_depth
+        memo: Dict[_MemoKey, float] = {}
+
         best_action = Action.STAY
         best_value = float("-inf")
+        first_row = known_rows[0]
 
-        root = GameCore.from_observation(observation, self.config)
         for action in Action:
-            twin = root.clone()
-            _, reward, done, _ = twin.step(action)
+            reward, done, nl, nb, njt, nrt = self._step_transition(
+                observation.lane,
+                observation.body_status,
+                observation.jump_timer,
+                observation.roll_timer,
+                first_row,
+                action,
+            )
             self.nodes_expanded += 1
             if done:
                 value = reward
             else:
-                value = reward + self._expectimax(twin, depth_limit)
+                value = reward + self._expectimax_state(
+                    nl, nb, njt, nrt, 1, known_rows, known_len, depth_limit, memo
+                )
             if value > best_value:
                 best_value = value
                 best_action = action
 
+        self.max_frontier_size = len(memo)
         self.last_value = best_value
         return best_action
 
-    def _expectimax(self, core: GameCore, depth_limit: int) -> float:
-        if core.state.terminal:
-            return 0.0
-        if core.state.distance >= depth_limit:
-            return self._evaluate(core, depth_limit)
+    def _expectimax_state(
+        self,
+        lane: int,
+        body: BodyStatus,
+        jump_timer: int,
+        roll_timer: int,
+        distance: int,
+        known_rows: Tuple[Row, ...],
+        known_len: int,
+        depth_limit: int,
+        memo: Dict[_MemoKey, float],
+    ) -> float:
+        if distance >= depth_limit:
+            return self._evaluate_state(body, distance, known_rows, known_len, depth_limit)
 
-        # Still inside the scripted / known prefix?
-        known_len = len(core.generator._rows)
-        if core.state.distance < known_len:
-            return self._max_value(core, depth_limit)
+        key: _MemoKey = (lane, body.value, jump_timer, roll_timer, distance)
+        cached = memo.get(key)
+        if cached is not None:
+            return cached
 
-        # Unseen row → chance node.
-        return self._chance_value(core, depth_limit)
+        if distance < known_len:
+            val = self._max_value(
+                lane,
+                body,
+                jump_timer,
+                roll_timer,
+                distance,
+                known_rows[distance],
+                known_rows,
+                known_len,
+                depth_limit,
+                memo,
+            )
+        else:
+            val = 0.0
+            for prob, sampled_row in self._chance_rows:
+                val += prob * self._max_value(
+                    lane,
+                    body,
+                    jump_timer,
+                    roll_timer,
+                    distance,
+                    sampled_row,
+                    known_rows,
+                    known_len,
+                    depth_limit,
+                    memo,
+                )
 
-    def _max_value(self, core: GameCore, depth_limit: int) -> float:
+        memo[key] = val
+        return val
+
+    def _max_value(
+        self,
+        lane: int,
+        body: BodyStatus,
+        jump_timer: int,
+        roll_timer: int,
+        distance: int,
+        row: Row,
+        known_rows: Tuple[Row, ...],
+        known_len: int,
+        depth_limit: int,
+        memo: Dict[_MemoKey, float],
+    ) -> float:
         best = float("-inf")
+        next_dist = distance + 1
         for action in Action:
-            twin = core.clone()
-            _, reward, done, _ = twin.step(action)
+            reward, done, nl, nb, njt, nrt = self._step_transition(
+                lane, body, jump_timer, roll_timer, row, action
+            )
             self.nodes_expanded += 1
             if done:
                 val = reward
             else:
-                val = reward + self._expectimax(twin, depth_limit)
+                val = reward + self._expectimax_state(
+                    nl,
+                    nb,
+                    njt,
+                    nrt,
+                    next_dist,
+                    known_rows,
+                    known_len,
+                    depth_limit,
+                    memo,
+                )
             if val > best:
                 best = val
         return best
 
-    def _chance_value(self, core: GameCore, depth_limit: int) -> float:
-        total = 0.0
-        for prob, row in self._chance_rows:
-            # Temporarily append sampled row as the next scripted cell.
-            twin = core.clone()
-            # Ensure the next get_row index returns our sampled row.
-            idx = twin.state.distance
-            rows = list(twin.generator._rows)
-            while len(rows) < idx:
-                # Should not happen; pad empties.
-                rows.append(
-                    tuple(Cell(CellType.EMPTY) for _ in range(self.config.num_lanes))
-                )
-            if len(rows) == idx:
-                rows.append(row)
-            else:
-                rows[idx] = row
-            twin.generator._rows = rows
-            twin.generator._train_remaining = [0] * self.config.num_lanes
-            total += prob * self._max_value(twin, depth_limit)
-        return total
-
-    def _evaluate(self, core: GameCore, depth_limit: int) -> float:
-        """Leaf evaluation: optimistic fraction of remaining known coins + posture."""
+    def _evaluate_state(
+        self,
+        body: BodyStatus,
+        distance: int,
+        known_rows: Tuple[Row, ...],
+        known_len: int,
+        depth_limit: int,
+    ) -> float:
+        """Leaf evaluation: continuation coin expectation + remaining visible coins + posture."""
         cfg = self.config
-        remaining = max(0, depth_limit - core.state.distance)
-        value = remaining * cfg.step_reward * 0.5
-        known = len(core.generator._rows)
-        for offset in range(core.state.distance, min(known, depth_limit)):
-            row = core.generator.get_row(offset)
-            for cell in row:
+        value = cfg.step_reward * 0.5 + self.eval_coin_weight * self._expected_row_coin_value
+        for offset in range(distance, min(known_len, depth_limit)):
+            for cell in known_rows[offset]:
                 if cell.type is CellType.COIN or cell.has_coin:
                     value += self.eval_coin_weight * cfg.coin_reward
-        # Mild penalty if currently mid-air with little timer left near unknowns.
-        if core.state.body_status.value in ("jumping", "rolling"):
+        if body is BodyStatus.ON_TRAIN:
+            value += 0.02
+        elif body is BodyStatus.GROUND:
             value += 0.01
         return value

@@ -83,7 +83,7 @@ def iter_row_distribution(
     kinds = list(weights.keys())
     n = config.num_lanes
     full = len(kinds) ** n
-    if full <= max_outcomes:
+    if full <= 4096:
         out: List[Tuple[float, Row]] = []
         for combo in itertools.product(kinds, repeat=n):
             p = 1.0
@@ -93,6 +93,9 @@ def iter_row_distribution(
             if config.avoid_triple_hard_block and all(_is_hard(c) for c in row):
                 continue
             out.append((p, row))
+        if max_outcomes > 0 and len(out) > max_outcomes:
+            out.sort(key=lambda item: item[0], reverse=True)
+            out = out[:max_outcomes]
         total = sum(p for p, _ in out) or 1.0
         return [(p / total, row) for p, row in out]
 

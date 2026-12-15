@@ -109,3 +109,42 @@ def test_lookahead_stops_early_on_first_optimal_goal():
     agent = LookaheadAgent(cfg)
     agent.act(core.observe())
     assert agent.nodes_expanded <= 200
+
+
+def test_expectimax_fast_at_full_k_and_extra_depth():
+    import time
+
+    cfg = GameConfig(observation_k=8)
+    core = GameCore(cfg)
+    obs = core.reset(42)
+    agent = ExpectimaxAgent(cfg, extra_depth=2, chance_outcomes=16)
+    t0 = time.perf_counter()
+    action = agent.act(obs)
+    elapsed = time.perf_counter() - t0
+    assert isinstance(action, Action)
+    assert elapsed < 1.0
+    assert agent.max_frontier_size >= 1
+
+
+def test_expectimax_eval_coin_weight_affects_leaf_value():
+    cfg = GameConfig(observation_k=4)
+    track = pad_rows([empty_row() for _ in range(6)])
+    core = make_core_with_track(track, config=cfg)
+    obs = core.observe()
+    low_w = ExpectimaxAgent(cfg, extra_depth=1, chance_outcomes=8, eval_coin_weight=0.0)
+    high_w = ExpectimaxAgent(cfg, extra_depth=1, chance_outcomes=8, eval_coin_weight=2.0)
+    low_w.act(obs)
+    high_w.act(obs)
+    assert high_w.last_value > low_w.last_value
+
+
+def test_iter_row_distribution_picks_highest_probability_outcomes():
+    from agents.generator_model import iter_row_distribution
+    from game.cells import CellType
+
+    cfg = GameConfig(num_lanes=3)
+    dist = iter_row_distribution(cfg, max_outcomes=1)
+    assert len(dist) == 1
+    prob, row_cells = dist[0]
+    assert prob == 1.0
+    assert all(c.type is CellType.EMPTY for c in row_cells)
