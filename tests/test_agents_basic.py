@@ -77,3 +77,28 @@ def test_baseline_survives_scripted_barriers():
             break
         obs, _, done, _ = core.step(agent.act(obs))
     assert not core.state.crashed or core.state.distance >= 2
+
+
+def test_baseline_stays_on_continuing_train():
+    from game.actions import BodyStatus
+
+    track = pad_rows([row("empty", "train", "empty"), empty_row()])
+    core = make_core_with_track(track)
+    core.state.body_status = BodyStatus.ON_TRAIN
+    assert BaselineAgent().act(core.observe()) is Action.STAY
+
+
+def test_baseline_dodges_barrier_when_dropping_off_train():
+    from game.actions import BodyStatus
+
+    track = pad_rows([row("empty", "low_barrier", "empty"), empty_row()])
+    core = make_core_with_track(track)
+    core.state.body_status = BodyStatus.ON_TRAIN
+    assert BaselineAgent().act(core.observe()) in (Action.LEFT, Action.RIGHT)
+
+
+def test_baseline_climbs_enabled_train_ramp():
+    cfg = GameConfig(train_climbing_enabled=True)
+    track = pad_rows([row("empty", "train_ramp", "empty"), empty_row()])
+    core = make_core_with_track(track, config=cfg)
+    assert BaselineAgent().act(core.observe()) is Action.STAY

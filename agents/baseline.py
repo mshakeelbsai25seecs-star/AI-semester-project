@@ -31,14 +31,26 @@ class BaselineAgent:
         nxt = observation.rows[0]
         cell = nxt[lane]
 
+        if observation.body_status is BodyStatus.ON_TRAIN:
+            if cell.is_train:
+                return Action.STAY
+            # Dropping off train: JUMP/ROLL are ignored while ON_TRAIN, so sidestep hazards.
+            if not self._is_free(cell, observation):
+                for action, other in self._neighbour_lanes(observation, lane):
+                    if self._is_free(nxt[other], observation):
+                        return action
+                return Action.STAY
+
         # 1) Immediate barrier response in current lane.
         if cell.type is CellType.LOW_BARRIER:
             return Action.JUMP
         if cell.type is CellType.HIGH_BARRIER:
             return Action.ROLL
 
-        # 2) Train in current lane → flee to a free neighbour.
-        if cell.is_train:
+        # 2) Non-climbable train in current lane → flee to a free neighbour.
+        if cell.is_train and not (
+            cell.type is CellType.TRAIN_RAMP and observation.train_climbing_enabled
+        ):
             for action, other in self._neighbour_lanes(observation, lane):
                 if self._is_free(nxt[other], observation):
                     return action
