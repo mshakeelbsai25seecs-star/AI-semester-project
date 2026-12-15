@@ -14,12 +14,15 @@ METRIC_FIELDS: Tuple[str, ...] = (
     "survival_steps",
     "coins",
     "score",
+    "crashed",
     "nodes_expanded_total",
     "nodes_expanded_mean",
     "nodes_expanded_max",
     "decision_time_total_s",
     "decision_time_mean_s",
+    "offline_solve_time_s",
     "memory_or_policy_size",
+    "budget_misses",
     "decisions",
 )
 

@@ -99,6 +99,7 @@ def run_e3(presets: ExperimentPresets) -> List[EpisodeResult]:
                         mode=presets.mode,
                         label=str(label),
                         agent_kwargs=agent_kwargs_for(presets, agent_name),
+                        decision_budget_base_s=presets.e3_decision_budget_base_s,
                         extra={"variant": "speed_schedule", "speed_schedule": label},
                     )
                 )
@@ -161,7 +162,7 @@ def _write_outputs(
     write_csv(raw_path, [r.to_row() for r in results])
     aggregates = aggregate_results(results, group_by=_group_fields_for(experiment_id))
     write_csv(summary_path, [a.to_row() for a in aggregates])
-    write_json(meta_path, run_metadata(presets))
+    write_json(meta_path, run_metadata(presets, experiment_id=experiment_id))
 
     plot_paths: List[Path] = []
     if presets.write_plots:

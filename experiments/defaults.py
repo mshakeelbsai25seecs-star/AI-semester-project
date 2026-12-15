@@ -37,6 +37,7 @@ class ExperimentPresets:
         ("blitz", 2.0, 0.15, 20),
     )
     climb_values: Tuple[bool, ...] = (True, False)
+    e3_decision_budget_base_s: float = 0.004
     agent_kwargs: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     experiments: Tuple[str, ...] = ("e1", "e2", "e3", "e4")
     results_dir: str = "experiments/results"
@@ -45,7 +46,7 @@ class ExperimentPresets:
 
 def _full_agent_kwargs() -> Dict[str, Dict[str, Any]]:
     return {
-        "expectimax": {"extra_depth": 2, "chance_outcomes": 16},
+        "expectimax": {"extra_depth": 1, "chance_outcomes": 12},
         "mdp": {
             "horizon_rows": 1,
             "max_iterations": 40,

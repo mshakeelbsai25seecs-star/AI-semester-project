@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Optional
 
 from agents import create_agent
-from game import GameConfig, GameCore
+from game import Action, GameConfig, GameCore
 
 
 @dataclass
@@ -36,6 +36,10 @@ class EpisodeResult:
     max_steps: int
     mode: str = "full"
     label: str = ""
+    crash_reason: str = ""
+    offline_solve_time_s: float = 0.0
+    budget_misses: int = 0
+    decision_budget_base_s: Optional[float] = None
     extra: Dict[str, Any] = field(default_factory=dict)
 
     def to_row(self) -> Dict[str, Any]:
@@ -48,7 +52,7 @@ class EpisodeResult:
 
 
 def _memory_or_policy_size(agent: Any) -> float:
-    """Spatial-cost proxy: MDP policy size, else 0 for non-table agents."""
+    """Spatial-cost proxy: MDP policy size or search max_frontier_size / visited size."""
     stats = getattr(agent, "stats", None)
     if stats is not None:
         policy_size = getattr(stats, "policy_size", None)
@@ -60,6 +64,10 @@ def _memory_or_policy_size(agent: Any) -> float:
     policy = getattr(agent, "policy", None)
     if isinstance(policy, dict):
         return float(len(policy))
+    frontier = getattr(agent, "max_frontier_size", None)
+    visited = getattr(agent, "last_visited_size", None)
+    if frontier is not None or visited is not None:
+        return float(max(int(frontier or 0), int(visited or 0)))
     return 0.0
 
 
@@ -74,6 +82,7 @@ def run_episode(
     label: str = "",
     agent_seed: int = 0,
     agent_kwargs: Optional[Dict[str, Any]] = None,
+    decision_budget_base_s: Optional[float] = None,
     extra: Optional[Dict[str, Any]] = None,
 ) -> EpisodeResult:
     """Run one seeded episode and collect proposal metrics."""
@@ -90,7 +99,11 @@ def run_episode(
     nodes_max = 0
     time_total = 0.0
     decisions = 0
+    budget_misses = 0
+    crash_reason = ""
     policy_size = _memory_or_policy_size(agent)
+    stats = getattr(agent, "stats", None)
+    offline_solve_time_s = float(getattr(stats, "solve_time_s", 0.0) or 0.0)
 
     while not core.is_terminal and core.state.steps < max_steps:
         t0 = time.perf_counter()
@@ -99,14 +112,21 @@ def run_episode(
         time_total += dt
         decisions += 1
 
+        if decision_budget_base_s is not None:
+            budget = decision_budget_base_s / max(0.1, float(core.state.speed))
+            if dt > budget:
+                budget_misses += 1
+                action = Action.STAY
+
         nodes = int(getattr(agent, "nodes_expanded", 0) or 0)
         nodes_total += nodes
         if nodes > nodes_max:
             nodes_max = nodes
+        policy_size = max(policy_size, _memory_or_policy_size(agent))
 
-        obs, _reward, _done, _info = core.step(action)
-
-    policy_size = max(policy_size, _memory_or_policy_size(agent))
+        obs, _reward, done, info = core.step(action)
+        if done and core.state.crashed:
+            crash_reason = str(info.get("crash_reason", ""))
 
     return EpisodeResult(
         experiment=experiment,
@@ -131,5 +151,9 @@ def run_episode(
         max_steps=max_steps,
         mode=mode,
         label=label,
+        crash_reason=crash_reason,
+        offline_solve_time_s=offline_solve_time_s,
+        budget_misses=budget_misses,
+        decision_budget_base_s=decision_budget_base_s,
         extra=dict(extra or {}),
     )

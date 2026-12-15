@@ -111,6 +111,15 @@ def plot_e1_agent_comparison(rows: Sequence[AggregateRow], out_dir: Path) -> Lis
             ylabel="Nodes (mean ± std)",
             xlabel="Agent",
         ),
+        _bar_with_err(
+            out_dir / "e1_spatial_cost.png",
+            labels,
+            [r.means["memory_or_policy_size"] for r in ordered],
+            [r.stdevs["memory_or_policy_size"] for r in ordered],
+            title="E1 agent comparison — spatial cost (frontier / policy size)",
+            ylabel="States / Entries (mean ± std)",
+            xlabel="Agent",
+        ),
     ]
     return paths
 
@@ -171,6 +180,14 @@ def plot_e2_effect_of_k(rows: Sequence[AggregateRow], out_dir: Path) -> List[Pat
             title="E2 effect of K — decision time",
             xlabel="Observation K",
             ylabel="Seconds / decision (mean ± std)",
+        ),
+        _line_with_err(
+            out_dir / "e2_spatial_vs_k.png",
+            ks,
+            series_for("memory_or_policy_size"),
+            title="E2 effect of K — spatial cost",
+            xlabel="Observation K",
+            ylabel="States / Entries (mean ± std)",
         ),
     ]
 

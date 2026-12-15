@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import platform
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,7 +46,31 @@ def write_json(path: Path, payload: Any) -> None:
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def run_metadata(presets: Any, argv: Sequence[str] | None = None) -> Dict[str, Any]:
+def _git_info() -> Dict[str, Any]:
+    try:
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        dirty = bool(
+            subprocess.check_output(
+                ["git", "status", "--porcelain"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+            ).strip()
+        )
+        return {"git_commit": commit, "git_dirty": dirty}
+    except Exception:
+        return {"git_commit": None, "git_dirty": None}
+
+
+def run_metadata(
+    presets: Any,
+    argv: Sequence[str] | None = None,
+    *,
+    experiment_id: str | None = None,
+) -> Dict[str, Any]:
     """Reproducibility blob: seeds, config, versions, machine."""
     try:
         import matplotlib
@@ -53,9 +78,10 @@ def run_metadata(presets: Any, argv: Sequence[str] | None = None) -> Dict[str, A
         mpl_version = matplotlib.__version__
     except Exception:  # pragma: no cover
         mpl_version = None
-    return {
+    payload: Dict[str, Any] = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "argv": list(argv or sys.argv),
+        "experiment_id": experiment_id,
         "mode": getattr(presets, "mode", None),
         "experiments": list(getattr(presets, "experiments", ())),
         "agents": list(getattr(presets, "agents", ())),
@@ -73,9 +99,12 @@ def run_metadata(presets: Any, argv: Sequence[str] | None = None) -> Dict[str, A
             for label, init, inc, interval in getattr(presets, "speed_schedules", ())
         ],
         "climb_values": list(getattr(presets, "climb_values", ())),
+        "e3_decision_budget_base_s": getattr(presets, "e3_decision_budget_base_s", None),
         "agent_kwargs": getattr(presets, "agent_kwargs", {}),
         "python": sys.version,
         "platform": platform.platform(),
         "machine": platform.node(),
         "matplotlib": mpl_version,
     }
+    payload.update(_git_info())
+    return payload

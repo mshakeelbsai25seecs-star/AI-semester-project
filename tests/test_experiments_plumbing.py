@@ -216,3 +216,38 @@ def test_write_csv_roundtrip(tmp_path: Path):
     rows = read_csv(path)
     assert rows[0]["a"] == "1"
     assert rows[1]["c"] == "3"
+
+
+def test_run_episode_records_spatial_cost_for_lookahead_and_solve_time_for_mdp():
+    cfg = GameConfig(observation_k=4)
+    la = run_episode(
+        "lookahead", seed=42, config=cfg, max_steps=10, experiment="unit", mode="smoke"
+    )
+    assert la.memory_or_policy_size > 0
+    mdp_kwargs = agent_kwargs_for(smoke_presets(), "mdp")
+    mdp = run_episode(
+        "mdp",
+        seed=42,
+        config=cfg,
+        max_steps=10,
+        experiment="unit",
+        mode="smoke",
+        agent_kwargs=mdp_kwargs,
+    )
+    assert mdp.offline_solve_time_s > 0.0
+
+
+def test_run_episode_records_crash_reason_and_e3_budget_misses():
+    cfg = GameConfig(observation_k=6)
+    res = run_episode(
+        "lookahead",
+        seed=42,
+        config=cfg,
+        max_steps=15,
+        experiment="e3",
+        mode="smoke",
+        decision_budget_base_s=1e-9,
+    )
+    assert res.budget_misses >= 1
+    if res.crashed:
+        assert res.crash_reason != ""
