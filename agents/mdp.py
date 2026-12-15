@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import time
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -70,6 +71,8 @@ class MdpSolveStats:
     iterations: int = 0
     policy_size: int = 0
     residual: float = 0.0
+    solve_time_s: float = 0.0
+    bellman_backups: int = 0
 
 
 class MdpAgent:
@@ -113,10 +116,17 @@ class MdpAgent:
         self._row_dist = iter_row_distribution(
             self.config, max_outcomes=self.chance_outcomes
         )
+        self._row_dist_encoded: List[Tuple[float, RowCode]] = [
+            (prob, encode_row(row)) for prob, row in self._row_dist
+        ]
         self._all_near: List[NearCode] = []
-        # Cache deterministic step outcomes: (lane, body, near, action) → ...
+        # Cache deterministic step outcomes by (lane, body, target_cell_code, action)
+        # since GameCore only inspects the target lane's cell in row 0.
         self._det_cache: Dict[
-            Tuple[StateKey, Action], Tuple[float, bool, int, BodyStatus]
+            Tuple[int, str, CellCode, Action], Tuple[float, bool, int, BodyStatus]
+        ] = {}
+        self._trans_cache: Dict[
+            Tuple[StateKey, Action], List[Tuple[float, float, StateKey, bool]]
         ] = {}
         if auto_solve:
             self.solve()
@@ -129,39 +139,150 @@ class MdpAgent:
 
     def solve(self) -> MdpSolveStats:
         """Run value iteration and rebuild the greedy policy."""
+        t0 = time.perf_counter()
+        self._trans_cache.clear()
         self._all_near = list(self._enumerate_near_patterns())
         states = list(self._enumerate_states())
-        self.values = {s: 0.0 for s in states}
+        state_to_idx: Dict[StateKey, int] = {s: i for i, s in enumerate(states)}
+        n_states = len(states)
+        values = [0.0] * n_states
+
+        actions = tuple(Action)
         residual = 0.0
         it = 0
-        for it in range(1, self.max_iterations + 1):
-            residual = 0.0
+        backups = 0
+        gamma = self.gamma
+        if self.horizon_rows == 1:
+            # Fast synchronous Bellman sweeps: next-state distribution depends only on (new_lane, new_body).
+            n_lanes = self.config.num_lanes
+            body_vals = [b.value for b in BodyStatus]
+            row_dist_idx: List[Tuple[float, RowCode]] = self._row_dist_encoded
+            det_outcomes: List[List[Tuple[float, bool, int, str]]] = []
             for state in states:
-                old = self.values[state]
-                best = float("-inf")
-                for action in Action:
-                    best = max(best, self._q_value(state, action))
-                self.values[state] = best
-                residual = max(residual, abs(old - best))
-            if residual < self.theta:
-                break
+                lane, body, near = state
+                row_a: List[Tuple[float, bool, int, str]] = []
+                for action in actions:
+                    reward, done, nl, nb = self._deterministic_step(state, action)
+                    row_a.append((reward, done, nl, nb.value))
+                det_outcomes.append(row_a)
 
-        self.policy = {}
-        for state in states:
-            best_a = Action.STAY
-            best_q = float("-inf")
-            for action in Action:
-                q = self._q_value(state, action)
-                if q > best_q:
-                    best_q = q
-                    best_a = action
-            self.policy[state] = best_a
+            for it in range(1, self.max_iterations + 1):
+                exp_table: Dict[Tuple[int, str], float] = {}
+                for nl in range(n_lanes):
+                    for nb_val in body_vals:
+                        ev = 0.0
+                        for prob, rc in row_dist_idx:
+                            ev += prob * values[state_to_idx[(nl, nb_val, (rc,))]]
+                        exp_table[(nl, nb_val)] = ev
+
+                new_values = [0.0] * n_states
+                residual = 0.0
+                for s_idx in range(n_states):
+                    old = values[s_idx]
+                    best = float("-inf")
+                    for reward, done, nl, nb_val in det_outcomes[s_idx]:
+                        backups += 1
+                        q = reward if done else reward + gamma * exp_table[(nl, nb_val)]
+                        if q > best:
+                            best = q
+                    new_values[s_idx] = best
+                    diff = abs(old - best)
+                    if diff > residual:
+                        residual = diff
+                values = new_values
+                if residual < self.theta:
+                    break
+
+            final_exp: Dict[Tuple[int, str], float] = {}
+            for nl in range(n_lanes):
+                for nb_val in body_vals:
+                    ev = 0.0
+                    for prob, rc in row_dist_idx:
+                        ev += prob * values[state_to_idx[(nl, nb_val, (rc,))]]
+                    final_exp[(nl, nb_val)] = ev
+
+            self.values = {states[i]: values[i] for i in range(n_states)}
+            self.policy = {}
+            for s_idx, state in enumerate(states):
+                best_a = Action.STAY
+                best_q = float("-inf")
+                for a_idx, action in enumerate(actions):
+                    reward, done, nl, nb_val = det_outcomes[s_idx][a_idx]
+                    q = reward if done else reward + gamma * final_exp[(nl, nb_val)]
+                    if q > best_q:
+                        best_q = q
+                        best_a = action
+                self.policy[state] = best_a
+        else:
+            # General precomputed transition table for horizon_rows >= 2.
+            pre_trans: List[List[Tuple[float, bool, List[Tuple[float, int]]]]] = []
+            for state in states:
+                row_actions: List[Tuple[float, bool, List[Tuple[float, int]]]] = []
+                for action in actions:
+                    trans = self._transitions(state, action)
+                    reward = trans[0][1]
+                    done = trans[0][3]
+                    if done:
+                        row_actions.append((reward, True, []))
+                    else:
+                        row_actions.append(
+                            (
+                                reward,
+                                False,
+                                [(prob, state_to_idx[nxt]) for prob, _, nxt, _ in trans],
+                            )
+                        )
+                pre_trans.append(row_actions)
+
+            for it in range(1, self.max_iterations + 1):
+                residual = 0.0
+                for s_idx in range(n_states):
+                    old = values[s_idx]
+                    best = float("-inf")
+                    for reward, done, targets in pre_trans[s_idx]:
+                        backups += 1
+                        if done:
+                            q = reward
+                        else:
+                            exp_v = 0.0
+                            for prob, nxt_idx in targets:
+                                exp_v += prob * values[nxt_idx]
+                            q = reward + gamma * exp_v
+                        if q > best:
+                            best = q
+                    values[s_idx] = best
+                    diff = abs(old - best)
+                    if diff > residual:
+                        residual = diff
+                if residual < self.theta:
+                    break
+
+            self.values = {states[i]: values[i] for i in range(n_states)}
+            self.policy = {}
+            for s_idx, state in enumerate(states):
+                best_a = Action.STAY
+                best_q = float("-inf")
+                for a_idx, action in enumerate(actions):
+                    reward, done, targets = pre_trans[s_idx][a_idx]
+                    if done:
+                        q = reward
+                    else:
+                        exp_v = 0.0
+                        for prob, nxt_idx in targets:
+                            exp_v += prob * values[nxt_idx]
+                        q = reward + gamma * exp_v
+                    if q > best_q:
+                        best_q = q
+                        best_a = action
+                self.policy[state] = best_a
 
         self.stats = MdpSolveStats(
             states=len(states),
             iterations=it,
             policy_size=len(self.policy),
             residual=residual,
+            solve_time_s=time.perf_counter() - t0,
+            bellman_backups=backups,
         )
         return self.stats
 
@@ -200,11 +321,19 @@ class MdpAgent:
     def _deterministic_step(
         self, state: StateKey, action: Action
     ) -> Tuple[float, bool, int, BodyStatus]:
-        cached = self._det_cache.get((state, action))
+        lane, body, near = state
+        if action is Action.LEFT:
+            target_lane = max(0, lane - 1)
+        elif action is Action.RIGHT:
+            target_lane = min(self.config.num_lanes - 1, lane + 1)
+        else:
+            target_lane = lane
+        cell_code = near[0][target_lane]
+        cache_key = (lane, body, cell_code, action)
+        cached = self._det_cache.get(cache_key)
         if cached is not None:
             return cached
-        lane, body, near = state
-        rows = [decode_row(code) for code in near]
+        row0 = decode_row(near[0])
         obs = Observation(
             lane=lane,
             body_status=BodyStatus(body),
@@ -215,34 +344,41 @@ class MdpAgent:
             coins=0,
             score=0.0,
             steps=0,
-            rows=tuple(rows),
+            rows=(row0,),
             train_climbing_enabled=self.config.train_climbing_enabled,
             num_lanes=self.config.num_lanes,
         )
         core = GameCore.from_observation(obs, self.config)
         _, reward, done, _ = core.step(action)
         result = (reward, done, core.state.lane, core.state.body_status)
-        self._det_cache[(state, action)] = result
+        self._det_cache[cache_key] = result
         return result
 
     def _transitions(
         self, state: StateKey, action: Action
     ) -> List[Tuple[float, float, StateKey, bool]]:
+        cached = self._trans_cache.get((state, action))
+        if cached is not None:
+            return cached
+
         reward, done, new_lane, new_body = self._deterministic_step(state, action)
         if done:
-            return [(1.0, reward, state, True)]
+            out = [(1.0, reward, state, True)]
+            self._trans_cache[(state, action)] = out
+            return out
 
         _, _, near = state
-        rows = [decode_row(code) for code in near]
-        remaining = list(rows[1:])
+        remaining = near[1:]
+        new_body_val = new_body.value
         out: List[Tuple[float, float, StateKey, bool]] = []
-        for prob, new_row in self._row_dist:
-            window = remaining + [new_row]
+        for prob, new_row_code in self._row_dist_encoded:
+            window = remaining + (new_row_code,)
             while len(window) < self.horizon_rows:
-                window.append(new_row)
+                window = window + (new_row_code,)
             window = window[: self.horizon_rows]
-            nxt = encode_state(new_lane, new_body, window, self.horizon_rows)
+            nxt: StateKey = (new_lane, new_body_val, window)
             out.append((prob, reward, nxt, False))
+        self._trans_cache[(state, action)] = out
         return out
 
     # ------------------------------------------------------------------ act
@@ -264,15 +400,34 @@ class MdpAgent:
 
     @staticmethod
     def _reactive_fallback(obs: Observation) -> Action:
-        cell = obs.rows[0][obs.lane]
+        row0 = obs.rows[0]
+        cell = row0[obs.lane]
+
+        def _is_safe(c: Cell) -> bool:
+            if c.type in (CellType.EMPTY, CellType.COIN):
+                return True
+            return c.type is CellType.TRAIN_RAMP and obs.train_climbing_enabled
+
+        if obs.body_status is BodyStatus.ON_TRAIN:
+            if cell.is_train:
+                return Action.STAY
+            if not _is_safe(cell):
+                if obs.lane > 0 and _is_safe(row0[obs.lane - 1]):
+                    return Action.LEFT
+                if obs.lane < obs.num_lanes - 1 and _is_safe(row0[obs.lane + 1]):
+                    return Action.RIGHT
+            return Action.STAY
+
         if cell.type is CellType.LOW_BARRIER:
             return Action.JUMP
         if cell.type is CellType.HIGH_BARRIER:
             return Action.ROLL
-        if cell.is_train:
-            if obs.lane > 0:
+        if cell.is_train and not (
+            cell.type is CellType.TRAIN_RAMP and obs.train_climbing_enabled
+        ):
+            if obs.lane > 0 and _is_safe(row0[obs.lane - 1]):
                 return Action.LEFT
-            if obs.lane < obs.num_lanes - 1:
+            if obs.lane < obs.num_lanes - 1 and _is_safe(row0[obs.lane + 1]):
                 return Action.RIGHT
         return Action.STAY
 

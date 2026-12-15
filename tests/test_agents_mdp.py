@@ -90,3 +90,39 @@ def test_create_mdp_via_registry():
     )
     assert isinstance(agent, MdpAgent)
     assert agent.policy_size > 0
+
+
+def test_mdp_records_solve_time_and_solves_quickly():
+    cfg = GameConfig(observation_k=8)
+    agent = MdpAgent(
+        cfg,
+        horizon_rows=1,
+        max_iterations=40,
+        chance_outcomes=24,
+        theta=1e-3,
+    )
+    assert agent.stats.solve_time_s > 0.0
+    assert agent.stats.solve_time_s < 1.5
+    assert agent.stats.bellman_backups > 0
+
+
+def test_mdp_horizon_two_handles_unseen_rows_and_on_train():
+    cfg = GameConfig(observation_k=4)
+    agent = MdpAgent(
+        cfg,
+        horizon_rows=2,
+        max_iterations=10,
+        chance_outcomes=6,
+        theta=1e-2,
+    )
+    track = pad_rows(
+        [
+            row("high_barrier", "train", "high_barrier"),
+            row("low_barrier", "train", "low_barrier"),
+            empty_row(),
+        ]
+    )
+    core = make_core_with_track(track, config=cfg)
+    core.state.body_status = BodyStatus.ON_TRAIN
+    action = agent.act(core.observe())
+    assert action is Action.STAY
