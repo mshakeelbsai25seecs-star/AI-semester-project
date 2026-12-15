@@ -1,14 +1,14 @@
 {
   "agent_kwargs": {
     "expectimax": {
-      "chance_outcomes": 2,
-      "extra_depth": 0
+      "chance_outcomes": 12,
+      "extra_depth": 1
     },
     "mdp": {
-      "chance_outcomes": 2,
+      "chance_outcomes": 24,
       "horizon_rows": 1,
-      "max_iterations": 5,
-      "theta": 0.01
+      "max_iterations": 40,
+      "theta": 0.001
     }
   },
   "agents": [
@@ -19,37 +19,57 @@
     "mdp"
   ],
   "argv": [
-    "/agent/repos/AI-semester-project/experiments/__main__.py",
-    "--smoke",
-    "--results-dir",
-    "experiments/results"
+    "D:\\Projects\\Unii\\AI Project\\experiments\\__main__.py",
+    "--mode",
+    "full"
   ],
   "climb_values": [
     true,
     false
   ],
+  "e3_decision_budget_base_s": 0.004,
+  "experiment_id": "e1",
   "experiments": [
     "e1",
     "e2",
     "e3",
     "e4"
   ],
+  "git_commit": "6fdbe75",
+  "git_dirty": true,
   "k_values": [
     2,
-    3
+    4,
+    6,
+    8,
+    12
   ],
-  "machine": "cursor",
-  "matplotlib": "3.11.2",
-  "max_steps": 15,
-  "mode": "smoke",
-  "observation_k": 3,
-  "platform": "Linux-6.12.113+-x86_64-with-glibc2.39",
-  "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+  "machine": "Mera-Laptop",
+  "matplotlib": "3.11.0",
+  "max_steps": 400,
+  "mode": "full",
+  "observation_k": 8,
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.14.5 (tags/v3.14.5:5607950, May 10 2026, 10:43:50) [MSC v.1944 64 bit (AMD64)]",
   "seeds": [
     42,
-    43
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51
   ],
   "speed_schedules": [
+    {
+      "initial_speed": 1.0,
+      "label": "slow",
+      "speed_increment": 0.02,
+      "speed_interval_rows": 80
+    },
     {
       "initial_speed": 1.0,
       "label": "default",
@@ -61,7 +81,13 @@
       "label": "fast",
       "speed_increment": 0.1,
       "speed_interval_rows": 30
+    },
+    {
+      "initial_speed": 2.0,
+      "label": "blitz",
+      "speed_increment": 0.15,
+      "speed_interval_rows": 20
     }
   ],
-  "timestamp_utc": "2026-11-12T09:15:08.520962+00:00"
+  "timestamp_utc": "2026-12-15T09:26:36.336041+00:00"
 }
