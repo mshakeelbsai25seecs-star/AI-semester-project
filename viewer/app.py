@@ -42,6 +42,7 @@ from viewer.scene import GameScene
 
 def _configure_prc(window_type: str = "onscreen") -> None:
     loadPrcFileData("", "window-title Subway Surfers Lite")
+    loadPrcFileData("", "win-size 1280 720")
     loadPrcFileData("", "sync-video true")
     loadPrcFileData("", "show-frame-rate-meter false")
     loadPrcFileData("", f"window-type {window_type}")
@@ -242,9 +243,10 @@ class ViewerApp(ShowBase):
 
     def _build_control_panel(self) -> None:
         self.panel = DirectFrame(
+            parent=self.a2dRightCenter,
             frameColor=(0.04, 0.07, 0.11, 0.78),
             frameSize=(-0.42, 0.42, -0.78, 0.78),
-            pos=(1.05, 0, 0.0),
+            pos=(-0.44, 0, 0.0),
         )
         y = 0.70
         DirectLabel(
@@ -301,7 +303,7 @@ class ViewerApp(ShowBase):
         y -= 0.055
         self._k_slider = DirectSlider(
             parent=self.panel,
-            range=(1, 20),
+            range=(1, 16),
             value=self.ui_k,
             pageSize=1,
             scale=0.28,

@@ -117,7 +117,7 @@ class GameScene:
         # Ground strip under rails
         make_box(
             self.city_root,
-            (C.TRACK_HALF_WIDTH * 2.2, (C.VISIBLE_AHEAD + C.VISIBLE_BEHIND) * C.ROW_LENGTH * 2, 0.15),
+            (C.TRACK_HALF_WIDTH * 8.0, (C.VISIBLE_AHEAD + C.VISIBLE_BEHIND) * C.ROW_LENGTH * 2, 0.15),
             C.GROUND,
             pos=(0, C.VISIBLE_AHEAD * C.ROW_LENGTH * 0.4, -0.08),
             name="ground",
@@ -419,20 +419,21 @@ class GameScene:
             return
 
         if cell.type is CellType.TRAIN_RAMP:
+            # Sloped wedge across front 68% leading cleanly into a flush rear deck
             make_wedge(
                 holder,
-                length=C.ROW_LENGTH * 0.9,
+                length=C.ROW_LENGTH * 0.68,
                 width=1.9,
                 height=C.TRAIN_HEIGHT,
                 color=C.RAMP,
-                pos=(x, y, 0.02),
+                pos=(x, y - C.ROW_LENGTH * 0.14, 0.02),
                 name="ramp",
             )
             make_box(
                 holder,
-                (1.85, C.ROW_LENGTH * 0.35, C.TRAIN_HEIGHT),
+                (1.9, C.ROW_LENGTH * 0.28, C.TRAIN_HEIGHT),
                 C.TRAIN_BODY,
-                pos=(x, y + C.ROW_LENGTH * 0.25, C.TRAIN_HEIGHT * 0.5),
+                pos=(x, y + C.ROW_LENGTH * 0.34, C.TRAIN_HEIGHT * 0.5),
                 name="ramp_car",
             )
             if show_coin:

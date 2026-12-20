@@ -172,3 +172,31 @@ def test_hud_banner_uses_ascii_only_and_mentions_p_on_ready():
             app.destroy()
         except Exception:
             pass
+
+
+def test_panel_anchored_to_right_edge_and_k_slider_capped():
+    try:
+        from viewer.app import ViewerApp
+    except Exception as exc:  # pragma: no cover
+        pytest.skip(f"viewer import failed: {exc}")
+
+    try:
+        app = ViewerApp(window_type="offscreen")
+    except Exception as exc:
+        pytest.skip(f"offscreen window unavailable: {exc}")
+
+    try:
+        assert app.panel.getParent() == app.a2dRightCenter
+        # Right edge of panel frame (-0.44 + 0.42 = -0.02) stays inside right screen edge (0.0)
+        right_edge = app.panel.getX() + app.panel["frameSize"][1]
+        assert right_edge <= 0.01
+        assert app._k_slider["range"] == (1, 16)
+    finally:
+        try:
+            app.taskMgr.remove("game_update")
+        except Exception:
+            pass
+        try:
+            app.destroy()
+        except Exception:
+            pass
