@@ -34,3 +34,56 @@ def test_viewer_offscreen_runs_briefly():
             app.destroy()
         except Exception:
             pass
+
+
+def test_high_barrier_renders_as_overhead_archway_and_roll_animates():
+    try:
+        from game.cells import Cell, CellType
+        from viewer import constants as C
+        from viewer.app import ViewerApp
+    except Exception as exc:  # pragma: no cover
+        pytest.skip(f"viewer import failed: {exc}")
+
+    try:
+        app = ViewerApp(window_type="offscreen")
+    except Exception as exc:
+        pytest.skip(f"offscreen window unavailable: {exc}")
+
+    try:
+        # 1. Verify HIGH_BARRIER spawns overhead panel above clearance + two side posts
+        row_with_high = (
+            Cell(CellType.EMPTY),
+            Cell(CellType.HIGH_BARRIER),
+            Cell(CellType.EMPTY),
+        )
+        app.core.load_scripted_track([row_with_high], seed=1)
+        app.scene.reset_visuals()
+        app.scene.sync_from_core(app.core, dt=0.016, step_alpha=1.0)
+
+        holder = app.scene._cell_nodes[(0, 1)]
+        post_l = holder.find("**/high_post_l")
+        post_r = holder.find("**/high_post_r")
+        overhead = holder.find("**/high_overhead")
+        assert not post_l.isEmpty()
+        assert not post_r.isEmpty()
+        assert not overhead.isEmpty()
+        min_pt, max_pt = overhead.getTightBounds()
+        assert min_pt.getZ() >= C.HIGH_BARRIER_CLEARANCE - 0.05
+        assert max_pt.getZ() <= C.HIGH_BARRIER_H + 0.05
+
+        # 2. Verify timed roll keeps crouched pose for duration-1 rolls
+        assert not app.scene.roll_active
+        app.scene.trigger_roll(duration_sec=0.38)
+        assert app.scene.roll_active
+        app.scene.sync_from_core(app.core, dt=0.05, step_alpha=0.5)
+        assert app.scene.runner_np.getSz() < 0.6
+        assert app.scene.runner_np.getP() > 50.0
+    finally:
+        try:
+            app.taskMgr.remove("game_update")
+        except Exception:
+            pass
+        try:
+            app.destroy()
+        except Exception:
+            pass

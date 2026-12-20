@@ -43,9 +43,11 @@ class GameScene:
         self._built_static = False
         self._last_distance = -1
         self._bob_t = 0.0
-        # Timed hop so duration-1 jumps are still visible in the UI.
+        # Timed hop/roll so duration-1 jumps and rolls are still visible in the UI.
         self._hop_elapsed = 0.0
         self._hop_duration = 0.0
+        self._roll_elapsed = 0.0
+        self._roll_duration = 0.0
 
         self._setup_lights()
         self._build_runner()
@@ -176,6 +178,8 @@ class GameScene:
         self._last_distance = -1
         self._hop_elapsed = 0.0
         self._hop_duration = 0.0
+        self._roll_elapsed = 0.0
+        self._roll_duration = 0.0
         self._runner_z = 0.0
         self.track_root.setPos(0, 0, 0)
 
@@ -193,10 +197,21 @@ class GameScene:
         """Start a visible hop (covers duration-1 jumps that end inside one step)."""
         self._hop_elapsed = 0.0
         self._hop_duration = max(0.05, float(duration_sec))
+        self._roll_duration = 0.0
+
+    def trigger_roll(self, duration_sec: float = 0.38) -> None:
+        """Start a visible roll (covers duration-1 rolls that end inside one step)."""
+        self._roll_elapsed = 0.0
+        self._roll_duration = max(0.05, float(duration_sec))
+        self._hop_duration = 0.0
 
     @property
     def hop_active(self) -> bool:
         return self._hop_duration > 0.0 and self._hop_elapsed < self._hop_duration
+
+    @property
+    def roll_active(self) -> bool:
+        return self._roll_duration > 0.0 and self._roll_elapsed < self._roll_duration
 
     def sync_from_core(self, core: GameCore, dt: float, step_alpha: float) -> None:
         """Update visuals from authoritative core state."""
@@ -222,6 +237,7 @@ class GameScene:
         pitch = 0.0
         if st.body_status is BodyStatus.ON_TRAIN:
             base_z = C.TRAIN_TOP_Z
+            self._roll_duration = 0.0
         elif st.body_status is BodyStatus.JUMPING:
             # Arc while jump_timer counts down (multi-step jumps).
             total = max(1, cfg.jump_duration)
@@ -230,6 +246,7 @@ class GameScene:
                 min(1.0, t + (1.0 - step_alpha) / total),
                 peak=1.35,
             )
+            self._roll_duration = 0.0
         elif st.body_status is BodyStatus.ROLLING:
             scale_z = 0.45
             pitch = 70.0
@@ -245,6 +262,14 @@ class GameScene:
             if progress >= 1.0:
                 self._hop_duration = 0.0
 
+        if self.roll_active:
+            self._roll_elapsed += dt
+            scale_z = 0.45
+            pitch = 70.0
+            base_z = -0.15
+            if self._roll_elapsed >= self._roll_duration:
+                self._roll_duration = 0.0
+
         # Snappy vertical follow so hops read clearly (choppiness OK).
         blend = min(1.0, dt * 18.0)
         self._runner_z += (base_z - self._runner_z) * blend
@@ -253,7 +278,7 @@ class GameScene:
         self.runner_np.setP(pitch)
 
         self._bob_t += dt * (6.0 + st.speed * 2.0)
-        if st.body_status is BodyStatus.GROUND and not self.hop_active:
+        if st.body_status is BodyStatus.GROUND and not self.hop_active and not self.roll_active:
             self.runner_np.setY(math.sin(self._bob_t) * 0.04)
         else:
             self.runner_np.setY(0.0)
@@ -359,19 +384,37 @@ class GameScene:
             return
 
         if cell.type is CellType.HIGH_BARRIER:
+            panel_h = max(0.25, C.HIGH_BARRIER_H - C.HIGH_BARRIER_CLEARANCE)
+            # Left and right support posts flanking the lane
             make_box(
                 holder,
-                (1.8, 0.4, C.HIGH_BARRIER_H),
-                C.HIGH_BARRIER,
-                pos=(x, y, C.HIGH_BARRIER_H * 0.5),
-                name="high",
+                (0.18, 0.35, C.HIGH_BARRIER_H),
+                C.HIGH_BARRIER_POST,
+                pos=(x - 0.85, y, C.HIGH_BARRIER_H * 0.5),
+                name="high_post_l",
             )
             make_box(
                 holder,
-                (1.9, 0.15, 0.25),
-                (0.9, 0.9, 0.95, 1.0),
-                pos=(x, y, C.HIGH_BARRIER_H - 0.2),
-                name="beam",
+                (0.18, 0.35, C.HIGH_BARRIER_H),
+                C.HIGH_BARRIER_POST,
+                pos=(x + 0.85, y, C.HIGH_BARRIER_H * 0.5),
+                name="high_post_r",
+            )
+            # Overhead barrier slab leaving an open underpass (0 .. HIGH_BARRIER_CLEARANCE)
+            make_box(
+                holder,
+                (1.88, 0.4, panel_h),
+                C.HIGH_BARRIER,
+                pos=(x, y, C.HIGH_BARRIER_CLEARANCE + panel_h * 0.5),
+                name="high_overhead",
+            )
+            # High-contrast bottom warning edge so the roll clearance is unmistakable
+            make_box(
+                holder,
+                (1.9, 0.44, 0.14),
+                (0.95, 0.82, 0.18, 1.0),
+                pos=(x, y, C.HIGH_BARRIER_CLEARANCE + 0.07),
+                name="high_beam",
             )
             return
 

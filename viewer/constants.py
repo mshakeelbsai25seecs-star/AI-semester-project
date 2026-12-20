@@ -12,6 +12,7 @@ TRAIN_HEIGHT = 2.4
 TRAIN_TOP_Z = TRAIN_HEIGHT
 LOW_BARRIER_H = 0.85
 HIGH_BARRIER_H = 2.1
+HIGH_BARRIER_CLEARANCE = 1.05
 
 # Palette — bright subway / summer city, not purple-default AI look
 SKY_TOP = (0.35, 0.62, 0.95, 1.0)
@@ -22,6 +23,7 @@ LANE_PAINT = (0.92, 0.92, 0.95, 1.0)
 COIN = (1.0, 0.82, 0.12, 1.0)
 LOW_BARRIER = (0.95, 0.55, 0.08, 1.0)
 HIGH_BARRIER = (0.55, 0.58, 0.65, 1.0)
+HIGH_BARRIER_POST = (0.35, 0.38, 0.44, 1.0)
 TRAIN_BODY = (0.15, 0.45, 0.85, 1.0)
 TRAIN_ACCENT = (0.95, 0.35, 0.15, 1.0)
 RAMP = (0.75, 0.78, 0.82, 1.0)
