@@ -67,19 +67,21 @@ python -m viewer
 | W / Up | Jump |
 | S / Down | Roll |
 | P / Space | Pause (or **restart after a crash**) |
-| R | Restart (applies current panel settings) |
+| R | Restart (resets to **READY** with current panel settings) |
 | Esc | Quit |
 
 ### Right-hand panel
 
 1. **Agent** — Human (You), Random, Baseline, Lookahead (A*), Expectimax, MDP  
-   Changing agent **restarts** the episode so comparisons stay clean.
-2. **K / Seed** — observation horizon and track seed (±10)
+   Changing agent **resets** the episode to **READY** (click **Start Run**, or press **Space** / **P**, to begin).
+2. **K / Seed** — observation horizon (`1..16`) and track seed (±10)
 3. **Playback rate / Start speed / Train climbing** — demo feel + config
-4. **Apply settings & Restart** — rebuild `GameConfig` and reset  
-   **Restart (R)** after a crash for a fast loop
+4. **Apply settings & Restart** — rebuild `GameConfig` and reset to **READY**  
+   **Restart (R)** after a crash to reset without auto-starting
 
-HUD: coins, distance, speed, score, seed, K, active agent. Crash banner prompts R / Space / Restart.
+Obstacles: **Low Barrier** (orange — **jump over**), **High Barrier** (grey overhead archway with yellow warning strip — **roll under**), **Train** (blue — dodge left/right), **Train Ramp** (wedge — climb onto train roof when train climbing is enabled).
+
+HUD: coins, distance, speed, score, seed, K, posture (`GROUND` / `JUMPING` / `ROLLING` / `ON_TRAIN`), active agent. Crash banner prompts `R | Space | Restart`.
 
 ## Run experiments (E1–E4)
 
@@ -114,9 +116,10 @@ Outputs land in `experiments/results/`:
 | `e*_*.png` | Matplotlib plots |
 | `run_meta.json` / `e*_meta.json` | Seeds, config, Python/platform versions |
 
-Reproduce the checked-in smoke sample:
+Reproduce the checked-in full E1–E4 results (or run a quick smoke check):
 
 ```bat
+python -m experiments --mode full --results-dir experiments/results
 python -m experiments --smoke --results-dir experiments/results
 python -m pytest -q tests/test_experiments_plumbing.py
 ```
