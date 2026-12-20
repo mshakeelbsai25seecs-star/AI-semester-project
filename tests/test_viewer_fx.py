@@ -39,3 +39,12 @@ def test_should_trigger_hop_skips_crashed_jumps():
     assert should_trigger_hop({"started": "jump"}) is True
     assert should_trigger_hop({"started": "jump", "crash_reason": "jumped_into_train"}) is False
     assert should_trigger_hop({}) is False
+
+
+def test_should_trigger_roll_skips_crashed_rolls():
+    from viewer.fx import should_trigger_roll
+
+    assert should_trigger_roll({"started": "roll"}) is True
+    assert should_trigger_roll({"started": "roll", "crash_reason": "rolled_into_low_barrier"}) is False
+    assert should_trigger_roll({"started": "jump"}) is False
+    assert should_trigger_roll({}) is False

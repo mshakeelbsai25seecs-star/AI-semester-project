@@ -46,3 +46,8 @@ def hop_height(progress: float, peak: float = 1.35) -> float:
 def should_trigger_hop(info: dict) -> bool:
     """Trigger jump hop only when a jump started without an immediate crash."""
     return info.get("started") == "jump" and not info.get("crash_reason")
+
+
+def should_trigger_roll(info: dict) -> bool:
+    """Trigger timed roll animation only when a roll started without an immediate crash."""
+    return info.get("started") == "roll" and not info.get("crash_reason")
