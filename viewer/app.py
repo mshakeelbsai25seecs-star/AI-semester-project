@@ -35,7 +35,7 @@ from agents.registry import (
 from game.actions import Action
 from game.config import GameConfig
 from game.core import GameCore
-from viewer.fx import should_trigger_hop
+from viewer.fx import should_trigger_hop, should_trigger_roll
 from viewer.hud import HUD
 from viewer.scene import GameScene
 
@@ -103,7 +103,8 @@ class ViewerApp(ShowBase):
             self.agent_name = normalize_agent_name(agent_name)
         except KeyError:
             self.agent_name = "human"
-        self.paused = False
+        self.waiting_to_start = True
+        self.paused = True
         self._pending_action: Action = Action.STAY
         self._step_timer = 0.0
         self._step_alpha = 1.0
@@ -119,6 +120,15 @@ class ViewerApp(ShowBase):
         self.hud = HUD()
         self._build_camera()
         self._build_control_panel()
+        self._start_btn = DirectButton(
+            text="Start Run",
+            scale=0.07,
+            pos=(0, 0, -0.10),
+            pad=(0.6, 0.35),
+            command=self._start_run,
+            frameColor=(0.14, 0.62, 0.34, 0.95),
+            text_fg=(1, 1, 1, 1),
+        )
         self._bind_keys()
 
         self.taskMgr.add(self._update, "game_update")
@@ -162,6 +172,14 @@ class ViewerApp(ShowBase):
             self.agent_name, config=cfg, seed=int(self.ui_seed)
         )
 
+    def _start_run(self) -> None:
+        if self.core.is_terminal:
+            return
+        self.waiting_to_start = False
+        self.paused = False
+        if hasattr(self, "_start_btn"):
+            self._start_btn.hide()
+
     def _apply_config_and_restart(self) -> None:
         self.core = GameCore(self._make_config())
         self.core.reset(seed=int(self.ui_seed))
@@ -169,7 +187,10 @@ class ViewerApp(ShowBase):
         self._pending_action = Action.STAY
         self._step_timer = 0.0
         self._step_alpha = 1.0
-        self.paused = False
+        self.waiting_to_start = True
+        self.paused = True
+        if hasattr(self, "_start_btn"):
+            self._start_btn.show()
         self._agent = self._build_agent()
         if hasattr(self._agent, "reset"):
             try:
@@ -208,9 +229,12 @@ class ViewerApp(ShowBase):
         self._pending_action = action
 
     def _toggle_pause(self) -> None:
-        # After a crash, Space / Pause acts as Restart for a smooth demo loop.
+        # After a crash, Space / Pause resets to the Ready state.
         if self.core.is_terminal:
             self._apply_config_and_restart()
+            return
+        if self.waiting_to_start:
+            self._start_run()
             return
         self.paused = not self.paused
 
@@ -533,6 +557,8 @@ class ViewerApp(ShowBase):
         cam.lookAt(self.scene.runner_np.getX() * 0.2, 6.0, 1.3 + self.scene._runner_z * 0.15)
 
         st = self.core.state
+        if st.crashed and hasattr(self, "_start_btn"):
+            self._start_btn.hide()
         self.hud.update(
             coins=st.coins,
             distance=st.distance,
@@ -545,11 +571,13 @@ class ViewerApp(ShowBase):
             k=int(self.ui_k),
             body_status=st.body_status.value,
             hopping=self.scene.hop_active,
+            rolling=self.scene.roll_active,
+            waiting_to_start=self.waiting_to_start,
         )
         return task.cont
 
     def _apply_step_visuals(self, action: Action, info: dict) -> None:
-        """Viewer-only reactions to a core step (coins despawn, hop cue)."""
+        """Viewer-only reactions to a core step (coins despawn, hop/roll cue)."""
         if info.get("coin_collected"):
             row = info.get("row")
             if row is not None:
@@ -557,6 +585,9 @@ class ViewerApp(ShowBase):
         if should_trigger_hop(info):
             # Duration-1 jumps finish inside step(); keep a short visible hop.
             self.scene.trigger_hop()
+        elif should_trigger_roll(info):
+            # Duration-1 rolls finish inside step(); keep a short visible roll.
+            self.scene.trigger_roll()
 
 
 def run_viewer(

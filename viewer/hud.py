@@ -77,10 +77,14 @@ class HUD:
         k: int,
         body_status: str = "ground",
         hopping: bool = False,
+        rolling: bool = False,
+        waiting_to_start: bool = False,
     ) -> None:
         posture = body_status.upper()
         if hopping and body_status == "ground":
             posture = "JUMPING"
+        elif rolling and body_status == "ground":
+            posture = "ROLLING"
         self.stats.setText(
             f"Coins {coins}   Dist {distance}   Speed {speed:.2f}   Score {score:.1f}   "
             f"Seed {seed}   K {k}   {posture}"
@@ -88,8 +92,12 @@ class HUD:
         self.agent.setText(f"Agent: {agent_name}")
         if crashed:
             self.banner.setText("CRASHED")
-            self.banner_sub.setText("Press R  ·  Space  ·  or Restart to play again")
-            self.hint.setText("R / Space / Restart button — new run with current settings")
+            self.banner_sub.setText("Press R  ·  Space  ·  or Restart to reset")
+            self.hint.setText("R / Space / Restart button — reset run with current settings")
+        elif waiting_to_start:
+            self.banner.setText("READY")
+            self.banner_sub.setText("Click Start or press Space to begin")
+            self.hint.setText("Start button / Space — begin run  |  R restart  |  Esc quit")
         elif paused:
             self.banner.setText("PAUSED")
             self.banner_sub.setText("Press P or Space to resume")

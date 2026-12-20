@@ -87,3 +87,48 @@ def test_high_barrier_renders_as_overhead_archway_and_roll_animates():
             app.destroy()
         except Exception:
             pass
+
+
+def test_viewer_waits_for_start_on_launch_and_restart():
+    try:
+        from viewer.app import ViewerApp
+    except Exception as exc:  # pragma: no cover
+        pytest.skip(f"viewer import failed: {exc}")
+
+    try:
+        app = ViewerApp(window_type="offscreen")
+    except Exception as exc:
+        pytest.skip(f"offscreen window unavailable: {exc}")
+
+    try:
+        # 1. On launch, waiting_to_start is True and Start button is visible
+        assert app.waiting_to_start is True
+        assert app.paused is True
+        assert not app._start_btn.isHidden()
+
+        # Stepping frames while waiting does not advance distance
+        for _ in range(5):
+            app.taskMgr.step()
+        assert app.core.state.distance == 0
+
+        # 2. Clicking Start begins the run and hides the Start button
+        app._start_run()
+        assert app.waiting_to_start is False
+        assert app.paused is False
+        assert app._start_btn.isHidden()
+
+        # 3. Clicking Restart resets the run and waits for Start again (no auto-start)
+        app._apply_config_and_restart()
+        assert app.waiting_to_start is True
+        assert app.paused is True
+        assert not app._start_btn.isHidden()
+        assert app.core.state.distance == 0
+    finally:
+        try:
+            app.taskMgr.remove("game_update")
+        except Exception:
+            pass
+        try:
+            app.destroy()
+        except Exception:
+            pass
