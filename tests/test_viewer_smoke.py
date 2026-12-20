@@ -132,3 +132,43 @@ def test_viewer_waits_for_start_on_launch_and_restart():
             app.destroy()
         except Exception:
             pass
+
+
+def test_hud_banner_uses_ascii_only_and_mentions_p_on_ready():
+    try:
+        from viewer.app import ViewerApp
+    except Exception as exc:  # pragma: no cover
+        pytest.skip(f"viewer import failed: {exc}")
+
+    try:
+        app = ViewerApp(window_type="offscreen")
+    except Exception as exc:
+        pytest.skip(f"offscreen window unavailable: {exc}")
+
+    try:
+        app.hud.update(
+            coins=0, distance=0, speed=1.0, score=0.0,
+            agent_name="Human (You)", paused=True, crashed=False,
+            seed=42, k=8, waiting_to_start=True,
+        )
+        ready_sub = app.hud.banner_sub.getText()
+        assert "P" in ready_sub
+        assert ready_sub.isascii()
+
+        app.hud.update(
+            coins=0, distance=2, speed=1.0, score=-100.0,
+            agent_name="Human (You)", paused=False, crashed=True,
+            seed=42, k=8, waiting_to_start=False,
+        )
+        crash_sub = app.hud.banner_sub.getText()
+        assert "\u00b7" not in crash_sub
+        assert crash_sub.isascii()
+    finally:
+        try:
+            app.taskMgr.remove("game_update")
+        except Exception:
+            pass
+        try:
+            app.destroy()
+        except Exception:
+            pass

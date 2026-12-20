@@ -25,6 +25,7 @@ class HUD:
             align=TextNode.ALeft,
             mayChange=True,
             shadow=(0, 0, 0, 0.55),
+            bg=(0, 0, 0, 0.45),
         )
         self.agent = OnscreenText(
             text="",
@@ -34,6 +35,7 @@ class HUD:
             align=TextNode.ARight,
             mayChange=True,
             shadow=(0, 0, 0, 0.55),
+            bg=(0, 0, 0, 0.45),
         )
         self.banner = OnscreenText(
             text="",
@@ -61,6 +63,7 @@ class HUD:
             align=TextNode.ACenter,
             mayChange=True,
             shadow=(0, 0, 0, 0.5),
+            bg=(0, 0, 0, 0.45),
         )
 
     def update(
@@ -92,12 +95,12 @@ class HUD:
         self.agent.setText(f"Agent: {agent_name}")
         if crashed:
             self.banner.setText("CRASHED")
-            self.banner_sub.setText("Press R  ·  Space  ·  or Restart to reset")
-            self.hint.setText("R / Space / Restart button — reset run with current settings")
+            self.banner_sub.setText("Press R  |  Space  |  or Restart to reset")
+            self.hint.setText("R / Space / Restart button - reset run with current settings")
         elif waiting_to_start:
             self.banner.setText("READY")
-            self.banner_sub.setText("Click Start or press Space to begin")
-            self.hint.setText("Start button / Space — begin run  |  R restart  |  Esc quit")
+            self.banner_sub.setText("Click Start, Space, or P to begin")
+            self.hint.setText("Start button / Space / P - begin run  |  R restart  |  Esc quit")
         elif paused:
             self.banner.setText("PAUSED")
             self.banner_sub.setText("Press P or Space to resume")
