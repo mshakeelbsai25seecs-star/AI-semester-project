@@ -18,6 +18,30 @@ def _maybe_pyplot():
     return plt
 
 
+_METRIC_YLABELS = {
+    "survival_steps": "Steps (mean ± std)",
+    "coins": "Coins (mean ± std)",
+}
+
+_LINE_STYLES = (
+    ("-", "o"),
+    ("--", "s"),
+    ("-.", "^"),
+    (":", "D"),
+    ("-", "v"),
+)
+
+
+def _clamped_yerr(
+    means: Sequence[float],
+    stds: Sequence[float],
+) -> tuple[List[float], List[float]]:
+    """Clamp lower error bars so non-negative metrics never extend below 0."""
+    lower = [min(max(0.0, float(m)), max(0.0, float(s))) for m, s in zip(means, stds)]
+    upper = [max(0.0, float(s)) for s in stds]
+    return lower, upper
+
+
 def _bar_with_err(
     path: Path,
     labels: Sequence[str],
@@ -27,12 +51,27 @@ def _bar_with_err(
     title: str,
     ylabel: str,
     xlabel: str = "",
+    symlog: bool = False,
+    clamp_zero: bool = True,
 ) -> Path:
     plt = _maybe_pyplot()
     ensure_dir(path.parent)
     fig, ax = plt.subplots(figsize=(8, 4.5))
     xs = list(range(len(labels)))
-    ax.bar(xs, means, yerr=stds, capsize=4, color="#2f6fed", ecolor="#1a1a1a", alpha=0.9)
+    yerr = _clamped_yerr(means, stds) if clamp_zero else stds
+    bars = ax.bar(xs, means, yerr=yerr, capsize=4, color="#2f6fed", ecolor="#1a1a1a", alpha=0.9)
+    if symlog:
+        ax.set_yscale("symlog", linthresh=10)
+        for bar, val in zip(bars, means):
+            text = f"{val:.0f}" if val >= 100 or val == int(val) else f"{val:.1f}"
+            ax.text(
+                bar.get_x() + bar.get_width() * 0.5,
+                max(val, 0.0),
+                text,
+                ha="center",
+                va="bottom",
+                fontsize=8,
+            )
     ax.set_xticks(xs)
     ax.set_xticklabels(list(labels), rotation=20, ha="right")
     ax.set_title(title)
@@ -57,16 +96,30 @@ def _line_with_err(
 ) -> Path:
     plt = _maybe_pyplot()
     ensure_dir(path.parent)
-    fig, ax = plt.subplots(figsize=(8, 4.5))
-    for name, means, stds in series:
-        ax.errorbar(xs, means, yerr=stds, marker="o", capsize=3, label=name)
+    fig, ax = plt.subplots(figsize=(8, 4.9))
+    for i, (name, means, stds) in enumerate(series):
+        ls, marker = _LINE_STYLES[i % len(_LINE_STYLES)]
+        ax.errorbar(
+            xs,
+            means,
+            yerr=_clamped_yerr(means, stds),
+            linestyle=ls,
+            marker=marker,
+            capsize=3,
+            label=name,
+        )
     ax.set_title(title)
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
     ax.grid(True, linestyle="--", alpha=0.35)
-    ax.legend()
+    ax.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.15),
+        ncol=min(5, max(1, len(series))),
+        frameon=True,
+    )
     fig.tight_layout()
-    fig.savefig(path, dpi=140)
+    fig.savefig(path, dpi=140, bbox_inches="tight")
     plt.close(fig)
     return path
 
@@ -117,8 +170,9 @@ def plot_e1_agent_comparison(rows: Sequence[AggregateRow], out_dir: Path) -> Lis
             [r.means["memory_or_policy_size"] for r in ordered],
             [r.stdevs["memory_or_policy_size"] for r in ordered],
             title="E1 agent comparison — spatial cost (frontier / policy size)",
-            ylabel="States / Entries (mean ± std)",
+            ylabel="States / Entries (symlog, mean ± std)",
             xlabel="Agent",
+            symlog=True,
         ),
     ]
     return paths
@@ -229,14 +283,14 @@ def plot_e3_speed_schedule(rows: Sequence[AggregateRow], out_dir: Path) -> List[
                 [x + offset for x in xs],
                 means,
                 width=width,
-                yerr=stds,
+                yerr=_clamped_yerr(means, stds),
                 capsize=3,
                 label=agent,
             )
         ax.set_xticks(xs)
         ax.set_xticklabels(schedules)
         ax.set_title(title)
-        ax.set_ylabel(f"{metric} (mean ± std)")
+        ax.set_ylabel(_METRIC_YLABELS.get(metric, f"{metric} (mean ± std)"))
         ax.set_xlabel("Speed schedule")
         ax.legend()
         ax.grid(axis="y", linestyle="--", alpha=0.35)
@@ -286,14 +340,14 @@ def plot_e4_climbing(rows: Sequence[AggregateRow], out_dir: Path) -> List[Path]:
                 [x + offset for x in xs],
                 means,
                 width=width,
-                yerr=stds,
+                yerr=_clamped_yerr(means, stds),
                 capsize=3,
                 label=f"climb={climb}",
             )
         ax.set_xticks(xs)
         ax.set_xticklabels(agents, rotation=15, ha="right")
         ax.set_title(title)
-        ax.set_ylabel(f"{metric} (mean ± std)")
+        ax.set_ylabel(_METRIC_YLABELS.get(metric, f"{metric} (mean ± std)"))
         ax.legend()
         ax.grid(axis="y", linestyle="--", alpha=0.35)
         fig.tight_layout()

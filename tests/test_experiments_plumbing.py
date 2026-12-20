@@ -251,3 +251,11 @@ def test_run_episode_records_crash_reason_and_e3_budget_misses():
     assert res.budget_misses >= 1
     if res.crashed:
         assert res.crash_reason != ""
+
+
+def test_non_negative_error_bars_clamp_at_zero():
+    from experiments.plots import _clamped_yerr
+
+    lower, upper = _clamped_yerr([10.0, 50.0], [25.0, 12.0])
+    assert lower == [10.0, 12.0]
+    assert upper == [25.0, 12.0]
