@@ -126,3 +126,9 @@ def test_mdp_horizon_two_handles_unseen_rows_and_on_train():
     core.state.body_status = BodyStatus.ON_TRAIN
     action = agent.act(core.observe())
     assert action is Action.STAY
+
+
+def test_mdp_default_converges_below_theta():
+    agent = MdpAgent()
+    assert agent.stats.residual <= agent.theta
+    assert agent.stats.solve_time_s < 1.0

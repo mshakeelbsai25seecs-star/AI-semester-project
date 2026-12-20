@@ -98,7 +98,7 @@ class MdpAgent:
         horizon_rows: int = 1,
         gamma: float = 0.95,
         theta: float = 1e-3,
-        max_iterations: int = 80,
+        max_iterations: int = 200,
         chance_outcomes: int = 48,
         seed: int = 0,
         auto_solve: bool = True,
