@@ -51,3 +51,16 @@ def should_trigger_hop(info: dict) -> bool:
 def should_trigger_roll(info: dict) -> bool:
     """Trigger timed roll animation only when a roll started without an immediate crash."""
     return info.get("started") == "roll" and not info.get("crash_reason")
+
+
+def camera_shake_offset(elapsed: float, duration: float = 0.42, amp: float = 0.18) -> tuple:
+    """Decaying impact shake. Returns (dx, dy, dz)."""
+    if elapsed < 0.0 or elapsed >= duration:
+        return (0.0, 0.0, 0.0)
+    falloff = 1.0 - (elapsed / duration)
+    mag = amp * falloff * falloff
+    return (
+        math.sin(elapsed * 62.0) * mag,
+        math.cos(elapsed * 47.0) * mag * 0.35,
+        math.sin(elapsed * 71.0) * mag * 0.55,
+    )

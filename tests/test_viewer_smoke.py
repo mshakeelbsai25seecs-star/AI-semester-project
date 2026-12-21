@@ -71,13 +71,18 @@ def test_high_barrier_renders_as_overhead_archway_and_roll_animates():
         assert min_pt.getZ() >= C.HIGH_BARRIER_CLEARANCE - 0.05
         assert max_pt.getZ() <= C.HIGH_BARRIER_H + 0.05
 
-        # 2. Verify timed roll keeps crouched pose for duration-1 rolls
+        # 2. Verify timed roll keeps a crouched pose for duration-1 rolls
         assert not app.scene.roll_active
         app.scene.trigger_roll(duration_sec=0.38)
         assert app.scene.roll_active
-        app.scene.sync_from_core(app.core, dt=0.05, step_alpha=0.5)
-        assert app.scene.runner_np.getSz() < 0.6
-        assert app.scene.runner_np.getP() > 50.0
+        app.scene.sync_from_core(app.core, dt=0.20, step_alpha=0.5)
+        pose = app.scene.runner_np.find("**/pose")
+        assert not pose.isEmpty()
+        assert pose.getZ() < -0.15
+        assert pose.getP() > 25.0
+        dog = app.scene.pursuers.dog
+        assert not dog.isEmpty()
+        assert not dog.find("**/dog_head").isEmpty()
     finally:
         try:
             app.taskMgr.remove("game_update")

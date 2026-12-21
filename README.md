@@ -79,7 +79,7 @@ python -m viewer
 4. **Apply settings & Restart** — rebuild `GameConfig` and reset to **READY**  
    **Restart (R)** after a crash to reset without auto-starting
 
-Obstacles: **Low Barrier** (orange — **jump over**), **High Barrier** (grey overhead archway with yellow warning strip — **roll under**), **Train** (blue — dodge left/right), **Train Ramp** (wedge — climb onto train roof when train climbing is enabled).
+Obstacles: **Low Barrier** (striped hurdle — **jump over**), **High Barrier** (overhead gantry with yellow warning strip — **roll under**), **Train** (metro car — dodge left/right), **Train Ramp** (marked wedge — climb onto train roof when train climbing is enabled). The viewer also shows a chasing dog and inspector; they are visual only and never affect collisions.
 
 HUD: coins, distance, speed, score, seed, K, posture (`GROUND` / `JUMPING` / `ROLLING` / `ON_TRAIN`), active agent. Crash banner prompts `R | Space | Restart`.
 

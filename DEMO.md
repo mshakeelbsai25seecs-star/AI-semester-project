@@ -21,7 +21,7 @@ Use this for a viva or classroom walkthrough. Prep once; then follow the beats.
 ### 0:00–0:30 — Human play
 
 - Launch starts in **READY** — click **Start Run** (or press **Space** / **P**) to begin on **Human (You)**.
-- Show WASD / arrows: lane change, jump over orange low barriers, roll under grey overhead high-barrier archways.
+- Show WASD / arrows: lane change, jump over striped low barriers, roll under overhead high-barrier gantries. Point out the metro trains, chasing dog, and inspector (visual only).
 - Point at the HUD (coins, distance, speed, score, seed, K, posture).
 - Crash on purpose → banner shows **CRASHED** → press **R** (or **Space** / **Restart**) to reset back to **READY**, then click **Start Run**.
 

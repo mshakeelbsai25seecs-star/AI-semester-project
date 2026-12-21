@@ -2,18 +2,27 @@
 
 from __future__ import annotations
 
-import math
-import random
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
-from panda3d.core import AmbientLight, DirectionalLight, NodePath, Vec4
+from panda3d.core import NodePath
 
 from game.actions import BodyStatus
 from game.cells import Cell, CellType
 from game.core import GameCore
 from viewer import constants as C
+from viewer.character import RunnerAvatar
+from viewer.environment import build_city_strip, build_sky, draw_track_row, setup_atmosphere
 from viewer.fx import CollectedCoins, hop_height
-from viewer.geometry import make_box, make_wedge, smoothstep
+from viewer.geometry import clamp, exp_damp, smoothstep
+from viewer.props import (
+    spawn_coin,
+    spawn_high_barrier,
+    spawn_low_barrier,
+    spawn_ramp,
+    spawn_train_car,
+)
+from viewer.pursuer import PursuerPack
+from viewer.textures import TextureBank
 
 
 def lane_x(lane: int, num_lanes: int = 3) -> float:
@@ -39,133 +48,31 @@ class GameScene:
         self._scroll_y = 0.0
         self._target_lane_x = 0.0
         self._runner_z = 0.0
-        self._runner_roll = 0.0
         self._built_static = False
         self._last_distance = -1
-        self._bob_t = 0.0
-        # Timed hop/roll so duration-1 jumps and rolls are still visible in the UI.
+        self._city_built_until = -1
         self._hop_elapsed = 0.0
         self._hop_duration = 0.0
         self._roll_elapsed = 0.0
         self._roll_duration = 0.0
+        self._coin_pops: List[Tuple[NodePath, float]] = []
+        self._crash_notified = False
 
-        self._setup_lights()
-        self._build_runner()
+        self.textures = TextureBank()
+        setup_atmosphere(self.render)
+        self.sky = build_sky(self.world, self.textures)
+        self.avatar = RunnerAvatar(self.runner_np)
+        self.pursuers = PursuerPack(self.world)
         self._build_static_city()
-
-    def _setup_lights(self) -> None:
-        ambient = AmbientLight("ambient")
-        ambient.setColor(Vec4(0.45, 0.48, 0.55, 1))
-        self.render.setLight(self.render.attachNewNode(ambient))
-
-        sun = DirectionalLight("sun")
-        sun.setColor(Vec4(1.05, 0.98, 0.88, 1))
-        sun_np = self.render.attachNewNode(sun)
-        sun_np.setHpr(35, -50, 0)
-        self.render.setLight(sun_np)
-
-        fill = DirectionalLight("fill")
-        fill.setColor(Vec4(0.25, 0.35, 0.55, 1))
-        fill_np = self.render.attachNewNode(fill)
-        fill_np.setHpr(-120, -20, 0)
-        self.render.setLight(fill_np)
-
-    def _build_runner(self) -> None:
-        # Simple stylized surfer: torso + head + legs (primitives).
-        body = make_box(
-            self.runner_np,
-            (0.55, 0.35, 0.85),
-            C.RUNNER,
-            pos=(0, 0, 0.95),
-            name="torso",
-        )
-        make_box(
-            self.runner_np,
-            (0.42, 0.38, 0.42),
-            (1.0, 0.82, 0.7, 1.0),
-            pos=(0, 0.02, 1.55),
-            name="head",
-        )
-        make_box(
-            self.runner_np,
-            (0.7, 0.25, 0.18),
-            (0.15, 0.55, 0.95, 1.0),
-            pos=(0, 0, 1.25),
-            name="pack",
-        )
-        make_box(
-            self.runner_np,
-            (0.22, 0.28, 0.55),
-            (0.2, 0.25, 0.45, 1.0),
-            pos=(-0.16, 0, 0.35),
-            name="leg_l",
-        )
-        make_box(
-            self.runner_np,
-            (0.22, 0.28, 0.55),
-            (0.2, 0.25, 0.45, 1.0),
-            pos=(0.16, 0, 0.35),
-            name="leg_r",
-        )
-        self._runner_body = body
 
     def _build_static_city(self) -> None:
         if self._built_static:
             return
         self._built_static = True
-        rng = random.Random(17)
-        # Ground strip under rails
-        make_box(
-            self.city_root,
-            (C.TRACK_HALF_WIDTH * 8.0, (C.VISIBLE_AHEAD + C.VISIBLE_BEHIND) * C.ROW_LENGTH * 2, 0.15),
-            C.GROUND,
-            pos=(0, C.VISIBLE_AHEAD * C.ROW_LENGTH * 0.4, -0.08),
-            name="ground",
-        )
-        # Sidewalks
-        for side in (-1, 1):
-            make_box(
-                self.city_root,
-                (1.4, (C.VISIBLE_AHEAD + 8) * C.ROW_LENGTH, 0.2),
-                (0.35, 0.36, 0.38, 1.0),
-                pos=(side * (C.TRACK_HALF_WIDTH + 0.9), 20, 0.05),
-                name=f"walk_{side}",
-            )
-        # Procedural building blocks flanking the track
-        for side in (-1, 1):
-            y = -8.0
-            while y < C.VISIBLE_AHEAD * C.ROW_LENGTH + 40:
-                w = rng.uniform(2.5, 5.5)
-                d = rng.uniform(3.0, 7.0)
-                h = rng.uniform(6.0, 22.0)
-                color = C.BUILDING_COLORS[rng.randrange(len(C.BUILDING_COLORS))]
-                x = side * (C.TRACK_HALF_WIDTH + 3.5 + w * 0.5 + rng.uniform(0, 2))
-                make_box(
-                    self.city_root,
-                    (w, d, h),
-                    color,
-                    pos=(x, y + d * 0.5, h * 0.5),
-                    name="bldg",
-                )
-                # Window strip accent
-                make_box(
-                    self.city_root,
-                    (w * 0.85, 0.08, h * 0.7),
-                    (0.75, 0.85, 1.0, 0.35),
-                    pos=(x - side * 0.05, y + d * 0.5 + side * 0.0, h * 0.45),
-                    name="win",
-                    transparent=True,
-                )
-                y += d + rng.uniform(0.4, 2.2)
-
-        # Far sky billboards (simple colored planes)
-        make_box(
-            self.city_root,
-            (80, 1, 40),
-            C.SKY_HORIZON,
-            pos=(0, C.VISIBLE_AHEAD * C.ROW_LENGTH + 55, 12),
-            name="sky_far",
-        )
+        y0 = -C.VISIBLE_BEHIND * C.ROW_LENGTH - 8.0
+        y1 = 80.0 * C.ROW_LENGTH
+        build_city_strip(self.city_root, self.textures, y0, y1, seed=17)
+        self._city_built_until = 80
 
     def reset_visuals(self) -> None:
         for np in list(self._cell_nodes.values()):
@@ -181,7 +88,14 @@ class GameScene:
         self._roll_elapsed = 0.0
         self._roll_duration = 0.0
         self._runner_z = 0.0
+        self._crash_notified = False
         self.track_root.setPos(0, 0, 0)
+        self.city_root.setPos(0, 0, 0)
+        self.pursuers.reset()
+        for pop, _t in self._coin_pops:
+            if not pop.isEmpty():
+                pop.removeNode()
+        self._coin_pops.clear()
 
     def mark_coin_collected(self, row: int, lane: int) -> None:
         """Hide the coin mesh immediately and skip it on later rebuilds."""
@@ -189,8 +103,12 @@ class GameScene:
         self.collected_coins.mark(*key)
         coin = self._coin_nodes.pop(key, None)
         if coin is not None and not coin.isEmpty():
+            # Brief collection flash at the coin's last pose.
+            flash = coin.copyTo(self.world)
+            flash.setPos(self.runner_np.getX(), 0.4, max(0.7, self._runner_z + 0.9))
+            flash.setScale(1.15)
+            self._coin_pops.append((flash, 0.0))
             coin.removeNode()
-        # Keep spin list clean (empty NodePaths are skipped while spinning).
         self._coin_spin = [c for c in self._coin_spin if not c.isEmpty()]
 
     def trigger_hop(self, duration_sec: float = 0.38) -> None:
@@ -213,33 +131,44 @@ class GameScene:
     def roll_active(self) -> bool:
         return self._roll_duration > 0.0 and self._roll_elapsed < self._roll_duration
 
+    @property
+    def hop_progress(self) -> Optional[float]:
+        if not self.hop_active:
+            return None
+        return clamp(self._hop_elapsed / max(1e-6, self._hop_duration), 0.0, 1.0)
+
+    @property
+    def roll_progress(self) -> Optional[float]:
+        if not self.roll_active:
+            return None
+        return clamp(self._roll_elapsed / max(1e-6, self._roll_duration), 0.0, 1.0)
+
     def sync_from_core(self, core: GameCore, dt: float, step_alpha: float) -> None:
         """Update visuals from authoritative core state."""
         st = core.state
         cfg = core.config
-        # Smooth world scroll so the runner stays near the camera focus.
         target_scroll = st.distance * C.ROW_LENGTH
         self._scroll_y = target_scroll - (1.0 - smoothstep(step_alpha)) * C.ROW_LENGTH * min(
             1.0, st.distance
         )
         self.track_root.setY(-self._scroll_y)
-        self.city_root.setY((-self._scroll_y * 0.15) % 40.0)  # slight parallax loop feel
+        self.city_root.setY(-self._scroll_y)
+        self.sky.setPos(0, 0, 0)
 
         self._rebuild_cells_if_needed(core)
+        self._extend_city_if_needed(st.distance)
 
-        # Runner pose
         self._target_lane_x = lane_x(st.lane, cfg.num_lanes)
         cur_x = self.runner_np.getX()
-        self.runner_np.setX(cur_x + (self._target_lane_x - cur_x) * min(1.0, dt * 14.0))
+        new_x = exp_damp(cur_x, self._target_lane_x, 12.0, dt)
+        self.runner_np.setX(new_x)
+        lane_error = self._target_lane_x - new_x
 
         base_z = 0.0
-        scale_z = 1.0
-        pitch = 0.0
         if st.body_status is BodyStatus.ON_TRAIN:
             base_z = C.TRAIN_TOP_Z
             self._roll_duration = 0.0
         elif st.body_status is BodyStatus.JUMPING:
-            # Arc while jump_timer counts down (multi-step jumps).
             total = max(1, cfg.jump_duration)
             t = 1.0 - (st.jump_timer / total)
             base_z = hop_height(
@@ -248,13 +177,8 @@ class GameScene:
             )
             self._roll_duration = 0.0
         elif st.body_status is BodyStatus.ROLLING:
-            scale_z = 0.45
-            pitch = 70.0
-            base_z = -0.15
             self._hop_duration = 0.0
 
-        # Timed hop overlay — jump_duration defaults to 1, so core is already
-        # back on GROUND by the next frame; keep a short visible arc anyway.
         if self.hop_active:
             self._hop_elapsed += dt
             progress = min(1.0, self._hop_elapsed / self._hop_duration)
@@ -264,29 +188,76 @@ class GameScene:
 
         if self.roll_active:
             self._roll_elapsed += dt
-            scale_z = 0.45
-            pitch = 70.0
-            base_z = -0.15
             if self._roll_elapsed >= self._roll_duration:
                 self._roll_duration = 0.0
 
-        # Snappy vertical follow so hops read clearly (choppiness OK).
-        blend = min(1.0, dt * 18.0)
-        self._runner_z += (base_z - self._runner_z) * blend
+        # Vertical follow uses exponential damping (frame-rate independent).
+        self._runner_z = exp_damp(self._runner_z, base_z, 16.0, dt)
         self.runner_np.setZ(self._runner_z)
-        self.runner_np.setScale(1.0, 1.0, scale_z)
-        self.runner_np.setP(pitch)
+        self.runner_np.setScale(1.0, 1.0, 1.0)
+        self.runner_np.setP(0.0)
+        self.runner_np.setY(0.0)
 
-        self._bob_t += dt * (6.0 + st.speed * 2.0)
-        if st.body_status is BodyStatus.GROUND and not self.hop_active and not self.roll_active:
-            self.runner_np.setY(math.sin(self._bob_t) * 0.04)
-        else:
-            self.runner_np.setY(0.0)
+        hop_p = self.hop_progress
+        roll_p = self.roll_progress
+        if st.body_status is BodyStatus.JUMPING and hop_p is None:
+            hop_p = 0.5
+        if st.body_status is BodyStatus.ROLLING and roll_p is None:
+            roll_p = 0.5
 
-        # Spin coins
+        self.avatar.update(
+            dt,
+            speed=st.speed,
+            lane_error=lane_error,
+            body_status=st.body_status,
+            hop_progress=hop_p,
+            roll_progress=roll_p,
+            crashed=st.crashed,
+            on_train=st.body_status is BodyStatus.ON_TRAIN,
+        )
+
+        if st.crashed and not self._crash_notified:
+            self.pursuers.notify_crash()
+            self._crash_notified = True
+        elif not st.crashed:
+            self._crash_notified = False
+
+        paused_like = False
+        self.pursuers.update(
+            dt,
+            runner_x=new_x,
+            speed=st.speed,
+            crashed=st.crashed,
+            paused=paused_like,
+        )
+
         for coin in self._coin_spin:
             if not coin.isEmpty():
-                coin.setH(coin.getH() + dt * 220.0)
+                coin.setH(coin.getH() + dt * 180.0)
+
+        self._tick_coin_pops(dt)
+
+    def _tick_coin_pops(self, dt: float) -> None:
+        alive: List[Tuple[NodePath, float]] = []
+        for np, t in self._coin_pops:
+            t += dt
+            if np.isEmpty() or t > 0.28:
+                if not np.isEmpty():
+                    np.removeNode()
+                continue
+            np.setScale(1.15 + t * 2.4)
+            np.setZ(np.getZ() + dt * 1.8)
+            np.setH(np.getH() + dt * 420.0)
+            alive.append((np, t))
+        self._coin_pops = alive
+
+    def _extend_city_if_needed(self, distance: int) -> None:
+        if distance + C.VISIBLE_AHEAD < self._city_built_until - 8:
+            return
+        y0 = self._city_built_until * C.ROW_LENGTH
+        self._city_built_until += 40
+        y1 = self._city_built_until * C.ROW_LENGTH
+        build_city_strip(self.city_root, self.textures, y0, y1, seed=17 + self._city_built_until)
 
     def _rebuild_cells_if_needed(self, core: GameCore) -> None:
         st = core.state
@@ -306,47 +277,34 @@ class GameScene:
             row = core.generator.get_row(row_i)
             y = row_i * C.ROW_LENGTH + C.ROW_LENGTH * 0.5
             self._draw_lane_segment(row_i, y, core.config.num_lanes)
+            prev_row = core.generator.get_row(row_i - 1) if row_i > 0 else None
             for lane, cell in enumerate(row):
-                self._spawn_cell(row_i, lane, cell, y, num_lanes=core.config.num_lanes)
+                prev = prev_row[lane] if prev_row is not None else None
+                self._spawn_cell(
+                    row_i,
+                    lane,
+                    cell,
+                    y,
+                    num_lanes=core.config.num_lanes,
+                    prev_cell=prev,
+                )
 
     def _draw_lane_segment(self, row_i: int, y: float, num_lanes: int) -> None:
-        # Rails + sleeper for this row
         key = (row_i, -1)
-        seg = self.track_root.attachNewNode(f"seg_{row_i}")
-        make_box(
-            seg,
-            (C.TRACK_HALF_WIDTH * 2, C.ROW_LENGTH * 0.98, 0.12),
-            (0.18, 0.19, 0.22, 1.0),
-            pos=(0, y, 0),
-            name="bed",
+        seg = draw_track_row(
+            self.track_root, row_i, y, num_lanes, self.textures, lane_x
         )
-        for lane in range(num_lanes):
-            x = lane_x(lane, num_lanes)
-            make_box(
-                seg,
-                (0.12, C.ROW_LENGTH * 0.95, 0.08),
-                C.RAIL,
-                pos=(x - 0.55, y, 0.08),
-                name="rail_l",
-            )
-            make_box(
-                seg,
-                (0.12, C.ROW_LENGTH * 0.95, 0.08),
-                C.RAIL,
-                pos=(x + 0.55, y, 0.08),
-                name="rail_r",
-            )
-            make_box(
-                seg,
-                (1.5, 0.35, 0.06),
-                C.LANE_PAINT,
-                pos=(x, y, 0.1),
-                name="tie",
-            )
         self._cell_nodes[key] = seg
 
     def _spawn_cell(
-        self, row_i: int, lane: int, cell: Cell, y: float, *, num_lanes: int = 3
+        self,
+        row_i: int,
+        lane: int,
+        cell: Cell,
+        y: float,
+        *,
+        num_lanes: int = 3,
+        prev_cell: Optional[Cell] = None,
     ) -> None:
         x = lane_x(lane, num_lanes)
         key = (row_i, lane)
@@ -359,110 +317,36 @@ class GameScene:
 
         if cell.type is CellType.COIN:
             if show_coin:
-                self._add_coin(holder, row_i, lane, x, y, 0.7)
+                self._add_coin(holder, row_i, lane, x, y, 0.85)
             return
 
         if cell.has_coin and not cell.is_train and show_coin:
-            self._add_coin(holder, row_i, lane, x, y, 0.7)
+            self._add_coin(holder, row_i, lane, x, y, 0.85)
 
         if cell.type is CellType.LOW_BARRIER:
-            make_box(
-                holder,
-                (1.7, 0.45, C.LOW_BARRIER_H),
-                C.LOW_BARRIER,
-                pos=(x, y, C.LOW_BARRIER_H * 0.5),
-                name="low",
-            )
-            # hazard stripes
-            make_box(
-                holder,
-                (1.75, 0.5, 0.12),
-                (0.05, 0.05, 0.05, 1.0),
-                pos=(x, y, C.LOW_BARRIER_H * 0.55),
-                name="stripe",
-            )
+            spawn_low_barrier(holder, x, y, self.textures.hazard)
             return
 
         if cell.type is CellType.HIGH_BARRIER:
-            panel_h = max(0.25, C.HIGH_BARRIER_H - C.HIGH_BARRIER_CLEARANCE)
-            # Left and right support posts flanking the lane
-            make_box(
-                holder,
-                (0.18, 0.35, C.HIGH_BARRIER_H),
-                C.HIGH_BARRIER_POST,
-                pos=(x - 0.85, y, C.HIGH_BARRIER_H * 0.5),
-                name="high_post_l",
-            )
-            make_box(
-                holder,
-                (0.18, 0.35, C.HIGH_BARRIER_H),
-                C.HIGH_BARRIER_POST,
-                pos=(x + 0.85, y, C.HIGH_BARRIER_H * 0.5),
-                name="high_post_r",
-            )
-            # Overhead barrier slab leaving an open underpass (0 .. HIGH_BARRIER_CLEARANCE)
-            make_box(
-                holder,
-                (1.88, 0.4, panel_h),
-                C.HIGH_BARRIER,
-                pos=(x, y, C.HIGH_BARRIER_CLEARANCE + panel_h * 0.5),
-                name="high_overhead",
-            )
-            # High-contrast bottom warning edge so the roll clearance is unmistakable
-            make_box(
-                holder,
-                (1.9, 0.44, 0.14),
-                (0.95, 0.82, 0.18, 1.0),
-                pos=(x, y, C.HIGH_BARRIER_CLEARANCE + 0.07),
-                name="high_beam",
-            )
+            spawn_high_barrier(holder, x, y, self.textures.hazard)
             return
 
         if cell.type is CellType.TRAIN_RAMP:
-            # Sloped wedge across front 68% leading cleanly into a flush rear deck
-            make_wedge(
-                holder,
-                length=C.ROW_LENGTH * 0.68,
-                width=1.9,
-                height=C.TRAIN_HEIGHT,
-                color=C.RAMP,
-                pos=(x, y - C.ROW_LENGTH * 0.14, 0.02),
-                name="ramp",
-            )
-            make_box(
-                holder,
-                (1.9, C.ROW_LENGTH * 0.28, C.TRAIN_HEIGHT),
-                C.TRAIN_BODY,
-                pos=(x, y + C.ROW_LENGTH * 0.34, C.TRAIN_HEIGHT * 0.5),
-                name="ramp_car",
-            )
+            spawn_ramp(holder, x, y, steel=self.textures.steel, hazard=self.textures.hazard)
             if show_coin:
                 self._add_coin(holder, row_i, lane, x, y, C.TRAIN_TOP_Z + 0.55)
             return
 
         if cell.type is CellType.TRAIN:
-            make_box(
+            is_cab = prev_cell is None or not prev_cell.is_train
+            spawn_train_car(
                 holder,
-                (1.9, C.ROW_LENGTH * 0.92, C.TRAIN_HEIGHT),
-                C.TRAIN_BODY,
-                pos=(x, y, C.TRAIN_HEIGHT * 0.5),
+                x,
+                y,
+                length=C.ROW_LENGTH * 0.94,
+                steel=self.textures.steel,
+                is_cab=is_cab,
                 name="train",
-            )
-            make_box(
-                holder,
-                (1.95, 0.2, 0.35),
-                C.TRAIN_ACCENT,
-                pos=(x, y + C.ROW_LENGTH * 0.35, C.TRAIN_HEIGHT * 0.75),
-                name="accent",
-            )
-            # windows
-            make_box(
-                holder,
-                (1.6, 0.08, 0.55),
-                (0.7, 0.9, 1.0, 0.55),
-                pos=(x, y, C.TRAIN_HEIGHT * 0.65),
-                name="windows",
-                transparent=True,
             )
             if show_coin:
                 self._add_coin(holder, row_i, lane, x, y, C.TRAIN_TOP_Z + 0.55)
@@ -476,12 +360,6 @@ class GameScene:
         y: float,
         z: float,
     ) -> None:
-        coin = make_box(
-            parent,
-            (0.55, 0.12, 0.55),
-            C.COIN,
-            pos=(x, y, z),
-            name="coin",
-        )
+        coin = spawn_coin(parent, x, y, z, self.textures.steel)
         self._coin_nodes[(row_i, lane)] = coin
         self._coin_spin.append(coin)

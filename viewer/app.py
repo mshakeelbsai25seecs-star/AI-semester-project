@@ -35,8 +35,9 @@ from agents.registry import (
 from game.actions import Action
 from game.config import GameConfig
 from game.core import GameCore
-from viewer.fx import should_trigger_hop, should_trigger_roll
-from viewer.hud import HUD
+from viewer.fx import camera_shake_offset, should_trigger_hop, should_trigger_roll
+from viewer.geometry import exp_damp
+from viewer.hud import HUD, load_ui_fonts
 from viewer.scene import GameScene
 
 
@@ -51,15 +52,17 @@ def _configure_prc(window_type: str = "onscreen") -> None:
     loadPrcFileData("", "multisamples 2")
 
 
-def _section_label(parent, text: str, y: float) -> float:
+def _section_label(parent, text: str, y: float, font=None) -> float:
+    kw = {"text_font": font} if font is not None else {}
     DirectLabel(
         parent=parent,
         text=text,
-        scale=0.038,
+        scale=0.034,
         pos=(0, 0, y),
-        text_fg=(1.0, 0.86, 0.28, 1),
+        text_fg=(0.78, 0.86, 0.96, 1),
         text_align=TextNode.ACenter,
         frameColor=(0, 0, 0, 0),
+        **kw,
     )
     return y - 0.07
 
@@ -80,7 +83,7 @@ class ViewerApp(ShowBase):
         ShowBase.__init__(self)
         self.disableMouse()
         self.render.setAntialias(AntialiasAttrib.MAuto)
-        self.setBackgroundColor(0.45, 0.72, 0.98, 1)
+        self.setBackgroundColor(0.62, 0.70, 0.78, 1)
 
         props = WindowProperties()
         props.setTitle("Subway Surfers Lite — CS272")
@@ -112,23 +115,32 @@ class ViewerApp(ShowBase):
         self._auto_quit_after = auto_quit_after
         self._elapsed = 0.0
         self._smoke_done = False
+        self._shake_elapsed = 99.0
+        self._was_crashed = False
+        self._cam_x = 0.0
+        self._cam_roll = 0.0
+        self._fov = 64.0
+        self._ui_font, self._ui_font_bold = load_ui_fonts(self.loader)
 
         self.core = GameCore(self._make_config())
         self.core.reset(seed=self.ui_seed)
         self._agent = self._build_agent()
 
         self.scene = GameScene(self.render, self.render, self.loader)
-        self.hud = HUD()
+        self.hud = HUD(self.loader)
         self._build_camera()
         self._build_control_panel()
+        start_kw = {"text_font": self._ui_font_bold} if self._ui_font_bold is not None else {}
         self._start_btn = DirectButton(
             text="Start Run",
-            scale=0.07,
-            pos=(0, 0, -0.10),
-            pad=(0.6, 0.35),
+            scale=0.062,
+            pos=(0, 0, -0.28),
+            pad=(0.7, 0.38),
             command=self._start_run,
-            frameColor=(0.14, 0.62, 0.34, 0.95),
+            frameColor=(0.12, 0.55, 0.38, 0.94),
             text_fg=(1, 1, 1, 1),
+            relief=1,
+            **start_kw,
         )
         self._bind_keys()
 
@@ -185,6 +197,8 @@ class ViewerApp(ShowBase):
         self.core = GameCore(self._make_config())
         self.core.reset(seed=int(self.ui_seed))
         self.scene.reset_visuals()
+        self._shake_elapsed = 99.0
+        self._was_crashed = False
         self._pending_action = Action.STAY
         self._step_timer = 0.0
         self._step_alpha = 1.0
@@ -202,8 +216,14 @@ class ViewerApp(ShowBase):
     # ---------------------------------------------------------------- camera
 
     def _build_camera(self) -> None:
-        self.camera.setPos(0, -11.5, 6.5)
-        self.camera.lookAt(0, 6.0, 1.2)
+        self.camera.setPos(0, -10.4, 4.55)
+        self.camera.lookAt(0, 9.5, 1.55)
+        if self.camLens is not None:
+            try:
+                self.camLens.setFov(self._fov)
+                self.camLens.setNearFar(0.15, 240.0)
+            except Exception:
+                pass
 
     # ---------------------------------------------------------------- input
 
@@ -241,10 +261,14 @@ class ViewerApp(ShowBase):
 
     # ---------------------------------------------------------------- UI
 
+    def _ui_kw(self, bold: bool = False) -> dict:
+        font = self._ui_font_bold if bold else self._ui_font
+        return {"text_font": font} if font is not None else {}
+
     def _build_control_panel(self) -> None:
         self.panel = DirectFrame(
             parent=self.a2dRightCenter,
-            frameColor=(0.04, 0.07, 0.11, 0.78),
+            frameColor=(0.05, 0.07, 0.10, 0.82),
             frameSize=(-0.42, 0.42, -0.78, 0.78),
             pos=(-0.44, 0, 0.0),
         )
@@ -252,15 +276,16 @@ class ViewerApp(ShowBase):
         DirectLabel(
             parent=self.panel,
             text="Demo Controls",
-            scale=0.052,
+            scale=0.048,
             pos=(0, 0, y),
-            text_fg=(1, 0.9, 0.3, 1),
+            text_fg=(0.96, 0.88, 0.48, 1),
             text_align=TextNode.ACenter,
             frameColor=(0, 0, 0, 0),
+            **self._ui_kw(bold=True),
         )
         y -= 0.09
 
-        y = _section_label(self.panel, "1. Agent", y)
+        y = _section_label(self.panel, "1  Agent", y, font=self._ui_font)
         refresh_registry()
         slots = list_all_agent_slots()
         available = list_available_agents()
@@ -273,32 +298,35 @@ class ViewerApp(ShowBase):
         self._agent_menu = DirectOptionMenu(
             parent=self.panel,
             text="Agent",
-            scale=0.042,
+            scale=0.040,
             items=menu_items,
             initialitem=initial_idx,
-            highlightColor=(0.2, 0.45, 0.7, 1),
+            highlightColor=(0.18, 0.42, 0.62, 1),
             command=self._on_agent_selected,
             pos=(-0.02, 0, y),
+            **self._ui_kw(),
         )
         y -= 0.09
         DirectLabel(
             parent=self.panel,
             text="Changing agent restarts the run",
-            scale=0.026,
+            scale=0.024,
             pos=(0, 0, y),
-            text_fg=(0.7, 0.78, 0.88, 1),
+            text_fg=(0.62, 0.70, 0.80, 1),
             frameColor=(0, 0, 0, 0),
+            **self._ui_kw(),
         )
         y -= 0.08
 
-        y = _section_label(self.panel, "2. Observation / track", y)
+        y = _section_label(self.panel, "2  Observation / track", y, font=self._ui_font)
         DirectLabel(
             parent=self.panel,
             text="K (look-ahead rows)",
-            scale=0.032,
+            scale=0.030,
             pos=(-0.02, 0, y),
-            text_fg=(0.9, 0.9, 0.95, 1),
+            text_fg=(0.88, 0.90, 0.94, 1),
             frameColor=(0, 0, 0, 0),
+            **self._ui_kw(),
         )
         y -= 0.055
         self._k_slider = DirectSlider(
@@ -313,55 +341,65 @@ class ViewerApp(ShowBase):
         self._k_label = DirectLabel(
             parent=self.panel,
             text=str(self.ui_k),
-            scale=0.038,
+            scale=0.036,
             pos=(0.32, 0, y),
             text_fg=(1, 1, 1, 1),
             frameColor=(0, 0, 0, 0),
+            **self._ui_kw(bold=True),
         )
         y -= 0.085
 
         DirectLabel(
             parent=self.panel,
             text="Seed",
-            scale=0.032,
+            scale=0.030,
             pos=(-0.28, 0, y),
-            text_fg=(0.9, 0.9, 0.95, 1),
+            text_fg=(0.88, 0.90, 0.94, 1),
             frameColor=(0, 0, 0, 0),
+            **self._ui_kw(),
         )
         self._seed_label = DirectLabel(
             parent=self.panel,
             text=str(self.ui_seed),
-            scale=0.038,
+            scale=0.036,
             pos=(-0.05, 0, y),
             text_fg=(1, 1, 1, 1),
             frameColor=(0, 0, 0, 0),
+            **self._ui_kw(bold=True),
         )
         DirectButton(
             parent=self.panel,
             text="-10",
-            scale=0.032,
+            scale=0.030,
             pos=(0.14, 0, y),
             command=self._nudge_seed,
             extraArgs=[-10],
+            frameColor=(0.16, 0.20, 0.26, 1),
+            text_fg=(0.92, 0.94, 0.98, 1),
+            **self._ui_kw(),
         )
         DirectButton(
             parent=self.panel,
             text="+10",
-            scale=0.032,
+            scale=0.030,
             pos=(0.30, 0, y),
             command=self._nudge_seed,
             extraArgs=[10],
+            frameColor=(0.16, 0.20, 0.26, 1),
+            text_fg=(0.92, 0.94, 0.98, 1),
+            **self._ui_kw(),
         )
         y -= 0.09
 
-        y = _section_label(self.panel, "3. Feel (visual only)", y)
+        y = _section_label(self.panel, "3  Feel (visual only)", y, font=self._ui_font)
         DirectLabel(
             parent=self.panel,
             text="Playback rate",
-            scale=0.032,
+            scale=0.030,
             pos=(-0.02, 0, y),
-            text_fg=(0.9, 0.9, 0.95, 1),
+            text_fg=(0.88, 0.90, 0.94, 1),
             frameColor=(0, 0, 0, 0),
+            **self._ui_kw(),
         )
         y -= 0.055
         self._rate_slider = DirectSlider(
@@ -375,20 +413,22 @@ class ViewerApp(ShowBase):
         self._rate_label = DirectLabel(
             parent=self.panel,
             text=f"{self.playback_rate:.2f}x",
-            scale=0.034,
+            scale=0.032,
             pos=(0.32, 0, y),
             text_fg=(1, 1, 1, 1),
             frameColor=(0, 0, 0, 0),
+            **self._ui_kw(),
         )
         y -= 0.085
 
         DirectLabel(
             parent=self.panel,
             text="Start speed",
-            scale=0.032,
+            scale=0.030,
             pos=(-0.02, 0, y),
-            text_fg=(0.9, 0.9, 0.95, 1),
+            text_fg=(0.88, 0.90, 0.94, 1),
             frameColor=(0, 0, 0, 0),
+            **self._ui_kw(),
         )
         y -= 0.055
         self._spd_slider = DirectSlider(
@@ -402,52 +442,58 @@ class ViewerApp(ShowBase):
         self._spd_label = DirectLabel(
             parent=self.panel,
             text=f"{self.ui_initial_speed:.2f}",
-            scale=0.034,
+            scale=0.032,
             pos=(0.32, 0, y),
             text_fg=(1, 1, 1, 1),
             frameColor=(0, 0, 0, 0),
+            **self._ui_kw(),
         )
         y -= 0.08
 
         self._climb_box = DirectCheckButton(
             parent=self.panel,
             text="Train climbing",
-            scale=0.036,
+            scale=0.034,
             pos=(-0.02, 0, y),
             indicatorValue=1 if self.ui_climb else 0,
             command=self._on_climb_toggle,
             boxPlacement="left",
+            **self._ui_kw(),
         )
         y -= 0.09
 
-        y = _section_label(self.panel, "4. Run", y)
+        y = _section_label(self.panel, "4  Run", y, font=self._ui_font)
         DirectButton(
             parent=self.panel,
             text="Apply settings & Restart",
-            scale=0.038,
+            scale=0.036,
             pos=(0, 0, y),
             command=self._apply_config_and_restart,
-            frameColor=(0.12, 0.48, 0.78, 1),
+            frameColor=(0.14, 0.42, 0.68, 1),
             text_fg=(1, 1, 1, 1),
+            **self._ui_kw(bold=True),
         )
         y -= 0.085
         DirectButton(
             parent=self.panel,
             text="Pause / Resume (P)",
-            scale=0.034,
+            scale=0.032,
             pos=(0, 0, y),
             command=self._toggle_pause,
-            frameColor=(0.22, 0.28, 0.36, 1),
+            frameColor=(0.18, 0.22, 0.28, 1),
+            text_fg=(0.92, 0.94, 0.98, 1),
+            **self._ui_kw(),
         )
         y -= 0.07
         DirectButton(
             parent=self.panel,
             text="Restart (R)",
-            scale=0.034,
+            scale=0.032,
             pos=(0, 0, y),
             command=self._apply_config_and_restart,
-            frameColor=(0.55, 0.28, 0.18, 1),
+            frameColor=(0.48, 0.24, 0.18, 1),
             text_fg=(1, 0.95, 0.9, 1),
+            **self._ui_kw(),
         )
 
         missing = [display_name(n) for n, ok in slots if not ok]
@@ -457,11 +503,12 @@ class ViewerApp(ShowBase):
         DirectLabel(
             parent=self.panel,
             text=note,
-            scale=0.026,
+            scale=0.024,
             pos=(0, 0, -0.72),
-            text_fg=(0.72, 0.78, 0.88, 1),
+            text_fg=(0.62, 0.70, 0.80, 1),
             text_wordwrap=18,
             frameColor=(0, 0, 0, 0),
+            **self._ui_kw(),
         )
 
     def _on_agent_selected(self, label: str) -> None:
@@ -552,11 +599,31 @@ class ViewerApp(ShowBase):
 
         self.scene.sync_from_core(self.core, dt, self._step_alpha)
 
-        # Subtle camera sway with lane
-        target_x = self.scene.runner_np.getX() * 0.35
+        st_now = self.core.state
+        if st_now.crashed and not self._was_crashed:
+            self._shake_elapsed = 0.0
+        self._was_crashed = bool(st_now.crashed)
+        self._shake_elapsed += dt
+
+        runner_x = self.scene.runner_np.getX()
+        self._cam_x = exp_damp(self._cam_x, runner_x * 0.42, 3.6, dt)
+        target_roll = max(-7.0, min(7.0, (runner_x - self._cam_x) * -4.5))
+        self._cam_roll = exp_damp(self._cam_roll, target_roll, 5.0, dt)
+
+        speed = max(0.25, float(st_now.speed) * max(0.35, self.playback_rate))
+        target_fov = 62.0 + min(10.0, (speed - 1.0) * 4.0)
+        self._fov = exp_damp(self._fov, target_fov, 2.4, dt)
+        if self.camLens is not None:
+            try:
+                self.camLens.setFov(self._fov)
+            except Exception:
+                pass
+
+        sx, sy, sz = camera_shake_offset(self._shake_elapsed)
         cam = self.camera
-        cam.setX(cam.getX() + (target_x - cam.getX()) * min(1.0, dt * 4.0))
-        cam.lookAt(self.scene.runner_np.getX() * 0.2, 6.0, 1.3 + self.scene._runner_z * 0.15)
+        cam.setPos(self._cam_x + sx, -10.4 + sy, 4.55 + sz + self.scene._runner_z * 0.16)
+        cam.lookAt(runner_x * 0.18, 9.8, 1.55 + self.scene._runner_z * 0.20)
+        cam.setR(self._cam_roll)
 
         st = self.core.state
         if st.crashed and hasattr(self, "_start_btn"):
