@@ -2,68 +2,121 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from direct.gui.DirectGui import DirectFrame
 from direct.gui.OnscreenText import OnscreenText
-from panda3d.core import TextNode
+from panda3d.core import TextNode, TransparencyAttrib
+
+
+def load_ui_fonts(loader):
+    """Load bundled DejaVu fonts, with a last-resort default."""
+    assets = Path(__file__).resolve().parent / "assets"
+    regular = assets / "DejaVuSans.ttf"
+    bold = assets / "DejaVuSans-Bold.ttf"
+    font = None
+    font_bold = None
+    if loader is not None:
+        try:
+            if regular.is_file():
+                font = loader.loadFont(str(regular))
+            if bold.is_file():
+                font_bold = loader.loadFont(str(bold))
+        except Exception:
+            font = None
+            font_bold = None
+    return font, font_bold or font
 
 
 class HUD:
-    def __init__(self) -> None:
+    def __init__(self, loader=None) -> None:
+        self.font, self.font_bold = load_ui_fonts(loader)
+        font_kw = {"font": self.font} if self.font is not None else {}
+        bold_kw = {"font": self.font_bold} if self.font_bold is not None else font_kw
+
+        self.card = DirectFrame(
+            frameColor=(0.04, 0.06, 0.09, 0.62),
+            frameSize=(-1.32, -0.18, 0.72, 0.98),
+            pos=(0, 0, 0),
+        )
+        self.card.setTransparency(TransparencyAttrib.MAlpha)
+
+        self.agent_card = DirectFrame(
+            frameColor=(0.04, 0.06, 0.09, 0.62),
+            frameSize=(0.42, 1.32, 0.82, 0.98),
+        )
+        self.agent_card.setTransparency(TransparencyAttrib.MAlpha)
+
         self.title = OnscreenText(
             text="SUBWAY SURFERS LITE",
-            pos=(-1.25, 0.92),
-            scale=0.055,
-            fg=(1, 0.92, 0.25, 1),
+            pos=(-1.26, 0.90),
+            scale=0.048,
+            fg=(0.96, 0.86, 0.42, 1),
             align=TextNode.ALeft,
             mayChange=False,
-            shadow=(0, 0, 0, 0.6),
+            shadow=(0, 0, 0, 0.55),
+            **bold_kw,
         )
         self.stats = OnscreenText(
             text="",
-            pos=(-1.25, 0.84),
-            scale=0.042,
-            fg=(1, 1, 1, 1),
+            pos=(-1.26, 0.82),
+            scale=0.036,
+            fg=(0.92, 0.94, 0.97, 1),
             align=TextNode.ALeft,
             mayChange=True,
-            shadow=(0, 0, 0, 0.55),
-            bg=(0, 0, 0, 0.45),
+            shadow=(0, 0, 0, 0.45),
+            **font_kw,
+        )
+        self.meta = OnscreenText(
+            text="",
+            pos=(-1.26, 0.76),
+            scale=0.030,
+            fg=(0.70, 0.78, 0.88, 1),
+            align=TextNode.ALeft,
+            mayChange=True,
+            shadow=(0, 0, 0, 0.4),
+            **font_kw,
         )
         self.agent = OnscreenText(
             text="",
-            pos=(1.25, 0.92),
-            scale=0.048,
-            fg=(0.7, 0.95, 1.0, 1),
+            pos=(1.26, 0.90),
+            scale=0.040,
+            fg=(0.72, 0.90, 1.0, 1),
             align=TextNode.ARight,
             mayChange=True,
-            shadow=(0, 0, 0, 0.55),
-            bg=(0, 0, 0, 0.45),
+            shadow=(0, 0, 0, 0.5),
+            **bold_kw,
         )
         self.banner = OnscreenText(
             text="",
-            pos=(0, 0.18),
-            scale=0.085,
-            fg=(1, 0.35, 0.3, 1),
+            pos=(0, 0.20),
+            scale=0.078,
+            fg=(1, 0.42, 0.34, 1),
             align=TextNode.ACenter,
             mayChange=True,
             shadow=(0, 0, 0, 0.75),
+            **bold_kw,
         )
         self.banner_sub = OnscreenText(
             text="",
-            pos=(0, 0.06),
-            scale=0.045,
-            fg=(1, 0.92, 0.75, 1),
+            pos=(0, 0.10),
+            scale=0.040,
+            fg=(0.96, 0.92, 0.82, 1),
             align=TextNode.ACenter,
             mayChange=True,
             shadow=(0, 0, 0, 0.65),
+            **font_kw,
         )
         self.hint = OnscreenText(
-            text="WASD / Arrows move  |  P pause  |  R restart  |  Esc quit",
+            text="WASD / Arrows move   |   P pause   |   R restart   |   Esc quit",
             pos=(0, -0.92),
-            scale=0.034,
-            fg=(0.9, 0.9, 0.95, 0.85),
+            scale=0.030,
+            fg=(0.88, 0.90, 0.94, 0.9),
             align=TextNode.ACenter,
             mayChange=True,
             shadow=(0, 0, 0, 0.5),
-            bg=(0, 0, 0, 0.45),
+            bg=(0.03, 0.04, 0.06, 0.45),
+            **font_kw,
         )
 
     def update(
@@ -89,10 +142,10 @@ class HUD:
         elif rolling and body_status == "ground":
             posture = "ROLLING"
         self.stats.setText(
-            f"Coins {coins}   Dist {distance}   Speed {speed:.2f}   Score {score:.1f}   "
-            f"Seed {seed}   K {k}   {posture}"
+            f"Coins {coins}    Dist {distance}    Speed {speed:.2f}    Score {score:.1f}"
         )
-        self.agent.setText(f"Agent: {agent_name}")
+        self.meta.setText(f"Seed {seed}    K {k}    {posture}")
+        self.agent.setText(agent_name)
         if crashed:
             self.banner.setText("CRASHED")
             self.banner_sub.setText("Press R  |  Space  |  or Restart to reset")
@@ -114,9 +167,12 @@ class HUD:
         for node in (
             self.title,
             self.stats,
+            self.meta,
             self.agent,
             self.banner,
             self.banner_sub,
             self.hint,
         ):
             node.destroy()
+        self.card.destroy()
+        self.agent_card.destroy()
